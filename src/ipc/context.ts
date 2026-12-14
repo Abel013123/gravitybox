@@ -9,7 +9,6 @@ import type { DictionaryFeedManager } from '../dictionary-feed.js';
 import type { Controller, AssistantStatus, RemoteSessionState } from '../controller.js';
 import type { RemoteUsageSyncCoordinator } from '../remote-usage-sync.js';
 import type { Tasks } from '../tasks.js';
-import type { ProcessLease } from '../process-lock.js';
 import type {
   EnvironmentRegistry,
   EnvironmentRegistryLocalAccountInput,
@@ -18,13 +17,11 @@ import type {
 import type { buildPricingCatalogPayloadSnapshot } from '../pricing-catalog-runtime.js';
 import type { AvailableEnvironmentUsageOption, EnvironmentNode } from '../usage-types.js';
 import type { resolveLocale } from '../i18n.js';
+import type { ActiveIpcIdentity } from '../background-schedulers.js';
 
 export type IpcReplyFn = (value: unknown, onFlushed?: () => void) => void;
-
-export interface ActiveIpcIdentity {
-  activeId: string | null;
-  activeEmailLower: string | null;
-}
+export type WriteCommandOutcome = 'replied' | 'status' | 'unhandled';
+export type { ActiveIpcIdentity };
 
 export interface UnifiedEnvironmentSnapshot {
   remoteSessions: Record<string, unknown>[];
@@ -61,11 +58,9 @@ export interface IpcHandlerContext {
 
   // Mutable state & metrics accessors
   readonly ipcMetrics: { statusRequests: number; taskPayloadReplies: number };
-  isStopping: () => boolean;
   getAccountSyncedAt: () => number;
   setCachedLocalAccountSnapshot: (snapshot: EnvironmentRegistryLocalAccountInput | null) => void;
   setCachedLocalUsageSyncedAtSec: (sec: number) => void;
-  getBackendLease: () => ProcessLease | undefined;
 
   // Shared helper operations
   resolveInstalledChannels?: () => {

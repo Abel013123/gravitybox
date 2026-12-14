@@ -182,10 +182,12 @@ export function AnnualReportGallery({
   dismissSubmenuRef,
   onClose,
 }: AnnualReportGalleryProps) {
+  const availableYearsKey = availableYears.join(',');
   const [discoveredYears, setDiscoveredYears] = useState<number[]>(availableYears);
   useEffect(() => {
     setDiscoveredYears(availableYears);
-  }, [availableYears]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableYearsKey]);
 
   const yearOptions = useMemo(() => {
     const curYear = new Date().getFullYear();
@@ -215,9 +217,8 @@ export function AnnualReportGallery({
   const [loadingReport, setLoadingReport] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
-  const [posterTheme, setPosterTheme] = useState<'dark' | 'light'>(isDark ? 'dark' : 'light');
+  const [posterTheme, setPosterTheme] = useState<'dark' | 'light'>('dark');
   const [posterLocale, setPosterLocale] = useState<'zh-Hans' | 'en'>(locale);
-  const [hideEquivalentCost, setHideEquivalentCost] = useState(false);
   const [appliedNickname, setAppliedNickname] = useState('');
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
@@ -231,6 +232,7 @@ export function AnnualReportGallery({
   const reportSeqRef = useRef(0);
   const previewSeqRef = useRef(0);
   const wasActiveRef = useRef(false);
+  const prevStandaloneScopeRef = useRef<string>('');
   const prevScopeBaseRef = useRef<string>('');
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const styleMenuRef = useRef<HTMLDivElement | null>(null);
@@ -277,24 +279,49 @@ export function AnnualReportGallery({
     };
   }, []);
 
-  // Sync initialYear / app theme / app locale when opened or standalone params update
+  // R-01: Keep locale syncing decoupled from report state so refocusing or changing appearance
+  // never clears reportReadyKey; Orbit annual posters always open in dark mode by default.
   useEffect(() => {
-    if (active && (!wasActiveRef.current || standalone)) {
-      const target = String(initialYear ?? availableYears[0] ?? new Date().getFullYear());
-      setSelectedYear(target);
-      setPosterTheme(isDark ? 'dark' : 'light');
-      setPosterLocale(locale);
-      setSlideIdx(0);
-      setReport(null);
-      setReportReadyKey('');
-      setPreviewPages([]);
-      setStyleMenuOpen(false);
-      setExportMenuOpen(false);
-      setExportProgress('');
-      setSlideDir(0);
+    if (!active) return;
+    setPosterLocale(locale);
+  }, [active, locale]);
+
+  // Reset gallery state only when opening from inactive, or when standalone scope parameters actually
+  // target a different effective scope than the currently displayed report (T3-03).
+  const standaloneScopeKey = `${initialYear ?? ''}|${accountId}|${environmentId}`;
+  useEffect(() => {
+    if (active) {
+      const openingFromInactive = !wasActiveRef.current;
+      const standaloneScopeChanged =
+        standalone &&
+        prevStandaloneScopeRef.current !== '' &&
+        prevStandaloneScopeRef.current !== standaloneScopeKey;
+      const targetYear = String(initialYear ?? availableYears[0] ?? new Date().getFullYear());
+      const targetScopeBase = `${targetYear}|${accountId}|${environmentId}`;
+      if (openingFromInactive || (standaloneScopeChanged && targetScopeBase !== scopeBaseSignature)) {
+        setSelectedYear(targetYear);
+        setPosterTheme('dark');
+        setPosterLocale(locale);
+        setSlideIdx(0);
+        setReport(null);
+        setReportReadyKey('');
+        setPreviewPages([]);
+        setStyleMenuOpen(false);
+        setExportMenuOpen(false);
+        setExportProgress('');
+        setSlideDir(0);
+        if (targetScopeBase === scopeBaseSignature) {
+          setReloadNonce((n) => n + 1);
+        }
+      } else if (standaloneScopeChanged) {
+        setStyleMenuOpen(false);
+        setExportMenuOpen(false);
+      }
+      prevStandaloneScopeRef.current = standaloneScopeKey;
     }
     wasActiveRef.current = active;
-  }, [active, standalone, initialYear, availableYears, isDark, locale]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, standalone, standaloneScopeKey]);
 
   useEffect(() => {
     if (!dismissSubmenuRef) return;
@@ -335,7 +362,7 @@ export function AnnualReportGallery({
   const [reloadNonce, setReloadNonce] = useState(0);
   const scopeBaseSignature = `${selectedYear}|${accountId}|${environmentId}`;
   const scopeSignature = `${scopeBaseSignature}|${posterLocale}`;
-  const expectedPreviewKey = `${scopeSignature}|3:4|${hideEquivalentCost ? 'nocost' : 'cost'}|${posterTheme}|${appliedNickname.trim()}|${report?.snapshot_id ?? ''}`;
+  const expectedPreviewKey = `${scopeSignature}|3:4|${posterTheme}|${appliedNickname.trim()}|${report?.snapshot_id ?? ''}`;
 
   const handleSnapshotExpired = useCallback(() => {
     setReport((prev) => (prev ? { ...prev, snapshot_id: undefined } : prev));
@@ -366,6 +393,7 @@ export function AnnualReportGallery({
     setReportReadyKey('');
 
     void (async () => {
+      let reportCommitted = false;
       try {
         const reply = await backendRequest<AnnualReportReply>({
           command: 'annual_report',
@@ -376,6 +404,7 @@ export function AnnualReportGallery({
         });
         if (seq !== reportSeqRef.current) return;
         if (reply?.ok && reply.report) {
+          reportCommitted = true;
           setReport(reply.report);
           if (!sameScopeBase) {
             setSlideIdx(0);
@@ -395,6 +424,9 @@ export function AnnualReportGallery({
       } finally {
         if (seq === reportSeqRef.current) {
           setLoadingReport(false);
+          if (!reportCommitted) {
+            setLoadingPreview(false);
+          }
         }
       }
     })();
@@ -406,7 +438,7 @@ export function AnnualReportGallery({
   );
   const hasData = report === null ? true : report.has_data !== false && slides.length > 0;
 
-  // Step 2: Fetch canonical 3:4 WYSIWYG preview pages + Page 7 Annual Chronicle Long Scroll
+  // Step 2: Progressive WYSIWYG preview hydration — render active slide immediately, then hydrate full 6+1 deck in background
   useEffect(() => {
     if (!active || !reportReadyKey || reportReadyKey !== scopeSignature || !hasData || slides.length === 0) {
       setPreviewReadyKey('');
@@ -417,8 +449,13 @@ export function AnnualReportGallery({
     setPreviewReadyKey('');
     setLoadingPreview(true);
     const safeNickname = appliedNickname.trim() && !looksLikeEmail(appliedNickname) ? appliedNickname.trim() : undefined;
+    const totalExpected = slides.length + 1;
+    const targetIdx = Math.max(0, Math.min(totalExpected - 1, slideIdx));
+    const isLongTarget = targetIdx === slides.length;
 
     void (async () => {
+      let fullDeckDone = false;
+      let firstFrameSvg: string | null = null;
       try {
         const basePayload = {
           command: 'insights_poster_svg',
@@ -428,16 +465,49 @@ export function AnnualReportGallery({
           theme: posterTheme,
           locale: posterLocale,
           hideProgressDots: true,
-          hideEquivalentCost,
+          hideEquivalentCost: true,
           aspect: '3:4',
           nickname: safeNickname,
           ...(report?.snapshot_id ? { snapshotId: report.snapshot_id } : {}),
         };
-        const [pagesReply, longReply] = await Promise.all([
-          backendRequest<PosterSvgReply>({ ...basePayload, kind: 'annual_pdf_pages' }),
-          backendRequest<PosterSvgReply>({ ...basePayload, kind: 'annual_long' }),
-        ]);
+        const pagesPromise = backendRequest<PosterSvgReply>({ ...basePayload, kind: 'annual_pdf_pages' });
+        const longPromise = backendRequest<PosterSvgReply>({ ...basePayload, kind: 'annual_long' });
+
+        // Stage 1: Prioritize active page for immediate first frame
+        const firstPromise = isLongTarget
+          ? longPromise
+          : backendRequest<PosterSvgReply>({
+              ...basePayload,
+              kind: 'annual_slide',
+              slideId: slides[targetIdx]?.id ?? 'cover',
+            });
+        void firstPromise
+          .then((firstReply) => {
+            if (fullDeckDone || seq !== previewSeqRef.current) return;
+            if (firstReply?.ok && typeof firstReply.svg === 'string' && firstReply.svg.trim()) {
+              firstFrameSvg = firstReply.svg;
+              const sparse: PosterSvgPage[] = Array.from({ length: totalExpected }, () => ({
+                width: 1080,
+                height: 1440,
+                svg: '',
+              }));
+              sparse[targetIdx] = {
+                width: firstReply.width ?? 1080,
+                height: firstReply.height ?? (isLongTarget ? 2400 : 1440),
+                svg: firstReply.svg,
+              };
+              setPreviewPages(sparse);
+              setLoadingPreview(false);
+            }
+          })
+          .catch(() => {
+            // Fall through to full deck hydration
+          });
+
+        // Stage 2: Background full 6-page + long scroll hydration
+        const [pagesReply, longReply] = await Promise.all([pagesPromise, longPromise]);
         if (seq !== previewSeqRef.current) return;
+        fullDeckDone = true;
         if (pagesReply?.ok) {
           const normalized = normalizePosterPages(
             pagesReply.pages,
@@ -452,6 +522,10 @@ export function AnnualReportGallery({
               svg: longReply.svg,
             });
           }
+          // Preserve exact SVG reference for already-painted active slide so SafeInlinePosterSvg skips re-parsing/re-animating
+          if (firstFrameSvg && normalized[targetIdx] && normalized[targetIdx].svg === firstFrameSvg) {
+            normalized[targetIdx] = { ...normalized[targetIdx], svg: firstFrameSvg };
+          }
           setPreviewPages(normalized);
           setPreviewReadyKey(reqPreviewKey);
         }
@@ -463,6 +537,7 @@ export function AnnualReportGallery({
         }
       }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     active,
     reportReadyKey,
@@ -475,7 +550,6 @@ export function AnnualReportGallery({
     environmentId,
     posterTheme,
     posterLocale,
-    hideEquivalentCost,
     appliedNickname,
     report?.snapshot_id,
   ]);
@@ -529,7 +603,7 @@ export function AnnualReportGallery({
           environmentId,
           theme: posterTheme,
           locale: posterLocale,
-          hideEquivalentCost,
+          hideEquivalentCost: true,
           aspect: '3:4',
           ...(isOnLongScrollPage ? {} : { slideId: currentSlide?.id ?? 'cover' }),
           nickname: appliedNickname.trim() || undefined,
@@ -578,123 +652,11 @@ export function AnnualReportGallery({
     environmentId,
     posterTheme,
     posterLocale,
-    hideEquivalentCost,
     currentSlide,
     locale,
     showFloatingToast,
     t,
   ]);
-
-  const handleCopyShareCaption = useCallback(async () => {
-    if (!hasData || !report) return;
-    setExportMenuOpen(false);
-    const isEn = posterLocale === 'en';
-    const raw = report as unknown as Record<string, unknown>;
-    const isAllTime = raw.is_all_time === true || selectedYear === 'all_time';
-    const isRolling365 = raw.is_rolling_365 === true || selectedYear === 'rolling_365';
-    const yearNum = typeof raw.year === 'number' ? raw.year : null;
-    const period = typeof raw.period_label === 'string' ? raw.period_label : selectedYear;
-    const coverageObj = (raw.coverage ?? {}) as Record<string, unknown>;
-    const activeDays = Math.max(0, Math.round(Number(coverageObj.active_days ?? 0)));
-    const totals = (raw.totals ?? {}) as Record<string, unknown>;
-    const totalTokens = Number(totals.total_tokens ?? 0);
-    const hitPctRaw = Number(totals.overall_cache_hit_pct ?? 0);
-    const savedUsd = Number(totals.total_cache_saved_usd ?? 0);
-    const pricingCoverage = String(totals.pricing_coverage ?? '');
-    const pricedTokenPct = Number(totals.priced_token_pct ?? 0);
-    const modelBond = (raw.model_bond ?? {}) as Record<string, unknown>;
-    const topModel = String(modelBond.top_model_display_name ?? modelBond.top_model ?? '').trim();
-    const profile = (raw.profile ?? {}) as Record<string, unknown>;
-    const archId = String(profile.archetype_id ?? '');
-    const rawArchetype = typeof profile.archetype_title === 'string' ? profile.archetype_title.trim() : '';
-    const archetype = archId !== 'calibrating' && archId !== 'uncalibrated' ? rawArchetype : '';
-
-    const tokenStr =
-      totalTokens >= 1_000_000_000
-        ? `${(totalTokens / 1_000_000_000).toFixed(2)}B`
-        : totalTokens >= 1_000_000
-          ? `${(totalTokens / 1_000_000).toFixed(2)}M`
-          : totalTokens >= 1_000
-            ? `${(totalTokens / 1_000).toFixed(1)}K`
-            : String(Math.round(totalTokens));
-    const savedStr =
-      savedUsd >= 100
-        ? `$${Math.round(savedUsd).toLocaleString('en-US')}`
-        : `$${savedUsd.toFixed(2)}`;
-    const isPartialPricing = pricingCoverage === 'partial';
-    const hasSaved =
-      !hideEquivalentCost &&
-      pricingCoverage !== 'unpriced' &&
-      pricingCoverage !== 'empty' &&
-      savedUsd > 0 &&
-      (!isPartialPricing || pricedTokenPct > 0);
-    const pctStr = Math.abs(pricedTokenPct - Math.round(pricedTokenPct)) < 0.05
-      ? `${Math.round(pricedTokenPct)}%`
-      : `${pricedTokenPct.toFixed(1)}%`;
-    const hitStr = Math.abs(hitPctRaw - Math.round(hitPctRaw)) < 0.05
-      ? `${Math.round(hitPctRaw)}%`
-      : `${hitPctRaw.toFixed(1)}%`;
-
-    let caption: string;
-    if (isEn) {
-      const lead = isAllTime
-        ? `${activeDays} active days with Antigravity (All Time)`
-        : isRolling365
-          ? `${activeDays} active days with Antigravity over the last 365 days`
-          : yearNum
-            ? `${activeDays} active days with Antigravity in ${yearNum}`
-            : `${activeDays} active days with Antigravity (${period})`;
-      const savingPart = hasSaved
-        ? isPartialPricing
-          ? `${savedStr} saved on priced subset (${pctStr} priced) via prompt caching`
-          : `${savedStr} saved via prompt caching`
-        : `${hitStr} prompt cache hit rate`;
-      const parts = [
-        `${tokenStr} tokens in motion`,
-        savingPart,
-        ...(topModel ? [`led by ${topModel}`] : []),
-      ];
-      const personaPart = !archetype
-        ? ''
-        : isAllTime
-          ? ` My persona: ${archetype}.`
-          : yearNum
-            ? ` My ${yearNum} persona: ${archetype}.`
-            : ` My persona: ${archetype}.`;
-      caption = `${lead} — ${parts.join(', ')}.${personaPart} #GravityBox`;
-    } else {
-      const leadZh = isAllTime
-        ? `全历史和 Antigravity 并肩编码 ${activeDays} 天`
-        : isRolling365
-          ? `近 365 天和 Antigravity 并肩编码 ${activeDays} 天`
-          : yearNum
-            ? `${yearNum}年和 Antigravity 并肩编码 ${activeDays} 天`
-            : `${period}和 Antigravity 并肩编码 ${activeDays} 天`;
-      const savingPartZh = hasSaved
-        ? isPartialPricing
-          ? `已计价部分（覆盖 ${pctStr}）缓存省下 ${savedStr}`
-          : `上下文缓存省下 ${savedStr}`
-        : `缓存综合命中率 ${hitStr}`;
-      const partsZh = [
-        `${tokenStr} 算力流转`,
-        savingPartZh,
-        ...(topModel ? [`主力引擎 ${topModel}`] : []),
-      ];
-      const personaZh = !archetype
-        ? ''
-        : isAllTime
-          ? `——我的工程师画像是「${archetype}」`
-          : `——我的年度画像是「${archetype}」`;
-      caption = `${leadZh}，${partsZh.join('，')}${personaZh}。#GravityBox`;
-    }
-
-    try {
-      await navigator.clipboard.writeText(caption);
-      showFloatingToast(t('annual_report.ui.copied_share_caption'));
-    } catch {
-      showFloatingToast(t('annual_report.ui.copy_failed'), true, 3200);
-    }
-  }, [hasData, report, posterLocale, hideEquivalentCost, selectedYear, showFloatingToast, t]);
 
   // Keyboard shortcuts: Left / Right / Space to navigate, Ctrl/Cmd+C to copy, Esc closes popovers or window
   useEffect(() => {
@@ -750,10 +712,17 @@ export function AnnualReportGallery({
         return;
       }
 
+      const isInteractiveControl = Boolean(
+        target?.closest?.('button, a[href], [role="button"], [role="switch"], [role="menuitem"], [role="option"]'),
+      );
+
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         navigateToSlide(slideIdx - 1);
-      } else if (e.key === 'ArrowRight' || e.key === ' ') {
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigateToSlide(slideIdx + 1);
+      } else if (e.key === ' ' && !isInteractiveControl) {
         e.preventDefault();
         navigateToSlide(slideIdx + 1);
       }
@@ -788,7 +757,7 @@ export function AnnualReportGallery({
           environmentId,
           theme: posterTheme,
           locale: posterLocale,
-          hideEquivalentCost,
+          hideEquivalentCost: true,
           aspect: '3:4',
           ...(kind === 'pdf' ? { forPdf: true } : {}),
           nickname: safeNickname,
@@ -856,7 +825,7 @@ export function AnnualReportGallery({
         environmentId,
         theme: posterTheme,
         locale: posterLocale,
-        hideEquivalentCost,
+        hideEquivalentCost: true,
         aspect: '3:4',
         nickname: safeNickname,
         snapshotId: committedSnapshotId,
@@ -1096,47 +1065,6 @@ export function AnnualReportGallery({
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                    {t('annual_report.ui.hide_equivalent_cost')}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={hideEquivalentCost}
-                    aria-label={t('annual_report.ui.hide_equivalent_cost')}
-                    data-testid="annual-hide-cost-switch"
-                    className="gb-switch"
-                    onClick={() => setHideEquivalentCost((prev) => !prev)}
-                    style={{
-                      width: 34,
-                      height: 20,
-                      padding: 2,
-                      borderRadius: 999,
-                      border: 'none',
-                      background: hideEquivalentCost ? 'var(--blue)' : 'var(--switch-off)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      cursor: 'pointer',
-                      transition: 'background-color 150ms ease',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span
-                      className="gb-switch-thumb"
-                      style={{
-                        width: 16,
-                        height: 16,
-                        borderRadius: '50%',
-                        background: '#ffffff',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.22)',
-                        transform: hideEquivalentCost ? 'translateX(14px)' : 'translateX(0)',
-                        transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
-                      }}
-                    />
-                  </button>
-                </div>
-
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
                     {t('annual_report.ui.nickname_label')}
@@ -1218,8 +1146,20 @@ export function AnnualReportGallery({
               <div
                 role="menu"
                 className="gb-dropdown"
-                style={{ minWidth: 204, right: 0, left: 'auto', zIndex: 60 }}
+                style={{ minWidth: 196, right: 0, left: 'auto', zIndex: 60 }}
               >
+                <div
+                  role="presentation"
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: 'var(--text-tertiary)',
+                    padding: '4px 10px 3px',
+                    userSelect: 'none',
+                  }}
+                >
+                  {t('annual_report.ui.share_section_current')}
+                </div>
                 <button
                   type="button"
                   role="menuitem"
@@ -1230,7 +1170,6 @@ export function AnnualReportGallery({
                   <Copy size={13} />
                   <span>{t('annual_report.ui.copy_image')}</span>
                 </button>
-                <div className="gb-dropdown-sep" />
                 <button
                   type="button"
                   role="menuitem"
@@ -1241,6 +1180,19 @@ export function AnnualReportGallery({
                   <Download size={13} />
                   <span>{t('annual_report.ui.export_current_png')}</span>
                 </button>
+                <div className="gb-dropdown-sep" />
+                <div
+                  role="presentation"
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: 'var(--text-tertiary)',
+                    padding: '4px 10px 3px',
+                    userSelect: 'none',
+                  }}
+                >
+                  {t('annual_report.ui.share_section_full')}
+                </div>
                 <button
                   type="button"
                   role="menuitem"
@@ -1270,17 +1222,6 @@ export function AnnualReportGallery({
                 >
                   <FileText size={13} />
                   <span>{t('annual_report.ui.export_pdf')}</span>
-                </button>
-                <div className="gb-dropdown-sep" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="annual-copy-share-caption"
-                  className="gb-dropdown-item"
-                  onClick={() => void handleCopyShareCaption()}
-                >
-                  <Copy size={13} />
-                  <span>{t('annual_report.ui.copy_share_caption')}</span>
                 </button>
               </div>
             )}
@@ -1570,7 +1511,7 @@ export function AnnualReportGallery({
                     }}
                   >
                     <section
-                      key={`${slideIdx}-${posterTheme}-${posterLocale}-${hideEquivalentCost}-${appliedNickname}`}
+                      key={`${slideIdx}-${posterTheme}-${posterLocale}-${appliedNickname}`}
                       className="slide active"
                       style={{
                         width: '100%',

@@ -71,7 +71,6 @@ pub struct PortOwnerResponse {
 struct TcpListenRow {
     pid: u32,
     local_address: String,
-    is_loopback: bool,
     port: u16,
 }
 
@@ -148,10 +147,12 @@ fn query_extended_tcp_table_raw(af: u32) -> Result<(Vec<u32>, usize), HelperErro
     ))
 }
 
+#[cfg(test)]
 fn is_ipv4_loopback(addr: Ipv4Addr) -> bool {
     addr.is_loopback()
 }
 
+#[cfg(test)]
 fn is_ipv6_loopback(addr: Ipv6Addr) -> bool {
     addr.is_loopback() || addr.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
 }
@@ -187,7 +188,6 @@ fn query_ipv4_listeners() -> Result<Vec<TcpListenRow>, HelperError> {
         rows.push(TcpListenRow {
             pid: row.dwOwningPid,
             local_address: addr.to_string(),
-            is_loopback: is_ipv4_loopback(addr),
             port,
         });
     }
@@ -225,7 +225,6 @@ fn query_ipv6_listeners() -> Result<Vec<TcpListenRow>, HelperError> {
         rows.push(TcpListenRow {
             pid: row.dwOwningPid,
             local_address: addr.to_string(),
-            is_loopback: is_ipv6_loopback(addr),
             port,
         });
     }
@@ -254,15 +253,17 @@ pub fn ls_inspect(exe_filter: Option<&str>) -> Result<LsInspectResponse, HelperE
     if let Ok(v6_rows) = query_ipv6_listeners() {
         tcp_rows.extend(v6_rows);
     }
-    // P1-18: Only accept exclusive exact-127.0.0.1 (or IPv4-mapped ::ffff:127.0.0.1) listeners;
-    // reject ports shared across multiple PIDs or also exposed on wildcard/non-127.0.0.1 addresses.
+    // P1-18 + R-04: Only accept exclusive exact-127.0.0.1 (or IPv4-mapped ::ffff:127.0.0.1) listeners;
+    // allow same-PID dual-stack loopback (`127.0.0.1` + `::1`) matching macOS discovery, while still
+    // rejecting ports shared across multiple PIDs or exposed on wildcard/non-loopback addresses.
     let mut pids_by_port: HashMap<u16, std::collections::HashSet<u32>> = HashMap::new();
     let mut unsafe_ports: std::collections::HashSet<u16> = std::collections::HashSet::new();
     for row in &tcp_rows {
         pids_by_port.entry(row.port).or_default().insert(row.pid);
         let exact_v4_loopback =
             row.local_address == "127.0.0.1" || row.local_address.eq_ignore_ascii_case("::ffff:127.0.0.1");
-        if !exact_v4_loopback {
+        let is_loopback = exact_v4_loopback || row.local_address == "::1";
+        if !is_loopback {
             unsafe_ports.insert(row.port);
         }
     }

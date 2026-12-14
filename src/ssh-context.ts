@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join, win32 as win32Path } from 'node:path';
 import { promisify } from 'node:util';
 import type { CDP } from './cdp.js';
-import { compareLayers } from './dictionary.js';
+import { compareAppVersions } from './semver.js';
 import { defaultAntigravityProfileDir, isWindows, processTree, type Win32ProcessTreeEntry } from './platform/index.js';
 
 const execFileRaw = promisify(execFile);
@@ -82,7 +82,7 @@ export function supportsSshRemoteBridge(appVersion: string | undefined): boolean
   if (typeof appVersion !== 'string') return false;
   const trimmed = appVersion.trim();
   if (!/^\d+\.\d+\.\d+/.test(trimmed)) return false;
-  return compareLayers(`${trimmed}.json`, '2.33.0.json') >= 0;
+  return compareAppVersions(trimmed, '2.33.0') >= 0;
 }
 
 /**
@@ -310,10 +310,16 @@ export async function matchMainLogRemotePort(
     ? join(defaultAntigravityProfileDir(), 'logs', 'main.log')
     : join(homedir(), 'Library', 'Logs', 'Antigravity', 'main.log');
   const logPath = options?.logPath ?? defaultLogPath;
-  const needles = [
-    `[SSH] Connected to ${hostLabel} at https://127.0.0.1:${originPort}/`,
-    `[SSH] Connected to ${hostLabel} at http://127.0.0.1:${originPort}/`,
-  ];
+  const isGenericHostFallback = hostLabel === 'SSH Host';
+  const needles = isGenericHostFallback
+    ? [
+        ` at https://127.0.0.1:${originPort}/`,
+        ` at http://127.0.0.1:${originPort}/`,
+      ]
+    : [
+        `[SSH] Connected to ${hostLabel} at https://127.0.0.1:${originPort}/`,
+        `[SSH] Connected to ${hostLabel} at http://127.0.0.1:${originPort}/`,
+      ];
   try {
     const st = await stat(logPath);
     if (!st.isFile() || st.size <= 0) return false;
@@ -328,6 +334,7 @@ export async function matchMainLogRemotePort(
       const lines = text.split('\n');
       for (let i = lines.length - 1; i >= 0; i--) {
         const line = lines[i]!;
+        if (isGenericHostFallback && !line.includes('[SSH] Connected to ')) continue;
         if (!needles.some(needle => line.includes(needle))) continue;
         if (options?.sinceMs !== undefined) {
           const tsMatch = line.match(LOG_TIMESTAMP_RE);

@@ -736,19 +736,42 @@ export function isTrustedPublicModel(key: string): boolean {
   return getTrustedPublicModelDisplayName(key) !== null;
 }
 
+/** 解析规范公开展示名（匹配内置 `MODEL_NAMES` 或受控远端 `remoteModelSpecs` 的值，并返回规范大小写形式）。 */
+export function getCanonicalTrustedPublicDisplayValue(displayName: string): string | null {
+  if (typeof displayName !== 'string') return null;
+  const trimmed = displayName.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F/\\]/.test(trimmed)) return null;
+  const lower = trimmed.toLowerCase();
+  const resolveCanonical = (key: string, val: string): string => {
+    const cleanVal = val.trim();
+    return cleanVal === key || cleanVal.toLowerCase() === key.toLowerCase()
+      ? prettifyModelSlug(cleanVal)
+      : cleanVal;
+  };
+  for (const [key, val] of Object.entries(MODEL_NAMES)) {
+    if (typeof val !== 'string') continue;
+    const cleanVal = val.trim();
+    if (!cleanVal) continue;
+    const canonical = resolveCanonical(key, cleanVal);
+    if (cleanVal.toLowerCase() === lower || canonical.toLowerCase() === lower) {
+      return canonical;
+    }
+  }
+  for (const [key, spec] of Object.entries(remoteModelSpecs)) {
+    if (typeof spec?.displayName !== 'string') continue;
+    const cleanVal = spec.displayName.trim();
+    if (!cleanVal) continue;
+    const canonical = resolveCanonical(key, cleanVal);
+    if (cleanVal.toLowerCase() === lower || canonical.toLowerCase() === lower) {
+      return canonical;
+    }
+  }
+  return null;
+}
+
 /** 判断传入字符串是否本身就是受信任公开目录（内置 `MODEL_NAMES` 或受控远端 `remoteModelSpecs`）的规范展示名。 */
 export function isTrustedPublicDisplayValue(displayName: string): boolean {
-  if (typeof displayName !== 'string') return false;
-  const trimmed = displayName.trim();
-  if (!trimmed || /[\u0000-\u001F\u007F/\\]/.test(trimmed)) return false;
-  const lower = trimmed.toLowerCase();
-  for (const val of Object.values(MODEL_NAMES)) {
-    if (typeof val === 'string' && val.trim().toLowerCase() === lower) return true;
-  }
-  for (const spec of Object.values(remoteModelSpecs)) {
-    if (typeof spec?.displayName === 'string' && spec.displayName.trim().toLowerCase() === lower) return true;
-  }
-  return false;
+  return getCanonicalTrustedPublicDisplayValue(displayName) !== null;
 }
 
 export function getEffectiveModelPriceAlias(key: string): string | undefined {

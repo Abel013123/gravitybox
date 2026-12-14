@@ -12,8 +12,15 @@ import {
   defaultGravityBoxStateDir,
   pathsEqual,
 } from './platform/index.js';
-import { collectConflictingEmailsFromEvents, formatLocalDate, isCompatibleLegacyEventMatch, isUnpricedZeroSentinel, matchesUsageAccountFilter, type LedgerSnapshot } from './usage-aggregate.js';
+import { buildAvailableEnvironments, collectConflictingEmailsFromEvents, formatLocalDate, isCompatibleLegacyEventMatch, isUnpricedZeroSentinel, matchesUsageAccountFilter, type EnvAggregateCounters, type LedgerSnapshot } from './usage-aggregate.js';
 import { UsageLedger, type LedgerEvent } from './usage-ledger.js';
+import {
+  areAccountIdentitiesCompatible as areSharedAccountIdentitiesCompatible,
+  computeEmptyExecutionCandidateKeys as computeSharedEmptyExecutionCandidateKeys,
+  confidenceRank as sharedConfidenceRank,
+  isCompatibleExecutionBackfillMatch,
+  mergeOlderObservationIntoNewer as mergeSharedOlderObservationIntoNewer,
+} from './usage-event-merge.js';
 import {
   areSameKeyEventsCompatible,
   buildConflictScopedEventKey,
@@ -84,7 +91,7 @@ import {
   type QuotaCycleSnapshotQueryOptions,
   type QuotaCycleSnapshotRow,
 } from './quota-cycle-snapshots.js';
-import type { InsightsQueryOptions, InsightsReport } from './usage-insights.js';
+import type { InsightsQueryOptions, InsightsReport, LedgerScopeRollup } from './usage-insights.js';
 import type { AnnualReport, AnnualReportQueryOptions } from './annual-report.js';
 
 export {
@@ -1395,123 +1402,18 @@ export class UsageStatsManager {
   }
 
   private confidenceRank(confidence?: GenerationEvent['account_confidence']): number {
-    switch (confidence) {
-      case 'observed':
-        return 3;
-      case 'inferred':
-        return 2;
-      case 'unknown':
-        return 1;
-      case 'legacy':
-        return 0;
-      default:
-        return -1;
-    }
+    return sharedConfidenceRank(confidence);
   }
 
   private static areAccountIdentitiesCompatible(
     a: Pick<LedgerEvent, 'account_id' | 'account_email'>,
     b: Pick<LedgerEvent, 'account_id' | 'account_email'>,
   ): boolean {
-    const idA = typeof a.account_id === 'string' ? a.account_id.trim() : '';
-    const idB = typeof b.account_id === 'string' ? b.account_id.trim() : '';
-    if (idA && idB && idA !== idB) return false;
-    const emA = typeof a.account_email === 'string' ? a.account_email.trim().toLowerCase() : '';
-    const emB = typeof b.account_email === 'string' ? b.account_email.trim().toLowerCase() : '';
-    if (emA && emB && emA !== emB) return false;
-    return true;
+    return areSharedAccountIdentitiesCompatible(a, b);
   }
 
   private mergeOlderObservationIntoNewer(newer: LedgerEvent, older: LedgerEvent): LedgerEvent | null {
-    const next: LedgerEvent = { ...newer };
-    let changed = false;
-    if (next.timestamp_seconds <= 0 && older.timestamp_seconds > 0) {
-      next.timestamp_seconds = older.timestamp_seconds;
-      if (older.timestamp_kind) next.timestamp_kind = older.timestamp_kind;
-      changed = true;
-    } else if (next.timestamp_seconds > 0 && next.timestamp_seconds === older.timestamp_seconds && !next.timestamp_kind && older.timestamp_kind) {
-      next.timestamp_kind = older.timestamp_kind;
-      changed = true;
-    }
-    if (!next.thinking_effort && older.thinking_effort) {
-      next.thinking_effort = older.thinking_effort;
-      changed = true;
-    } else if (next.thinking_effort === 'thinking' && older.thinking_effort && older.thinking_effort !== 'thinking') {
-      next.thinking_effort = older.thinking_effort;
-      changed = true;
-    }
-    if (next.streaming_duration_seconds === undefined && older.streaming_duration_seconds !== undefined) {
-      next.streaming_duration_seconds = older.streaming_duration_seconds;
-      changed = true;
-    }
-    if (next.ttft_seconds === undefined && older.ttft_seconds !== undefined) {
-      next.ttft_seconds = older.ttft_seconds;
-      changed = true;
-    }
-    if (next.turn_index === undefined && older.turn_index !== undefined) {
-      next.turn_index = older.turn_index;
-      changed = true;
-    }
-    if (older.turn_active_seconds !== undefined && (next.turn_active_seconds === undefined || older.turn_active_seconds > next.turn_active_seconds)) {
-      next.turn_active_seconds = older.turn_active_seconds;
-      changed = true;
-    }
-    if (older.turn_tool_calls !== undefined && (next.turn_tool_calls === undefined || older.turn_tool_calls > next.turn_tool_calls)) {
-      next.turn_tool_calls = older.turn_tool_calls;
-      changed = true;
-    }
-    if (!next.execution && older.execution) {
-      next.execution = older.execution;
-      changed = true;
-    }
-    if (!next.trajectory_id && older.trajectory_id) {
-      next.trajectory_id = older.trajectory_id;
-      changed = true;
-    }
-    if (!next.environment_kind && older.environment_kind) {
-      next.environment_kind = older.environment_kind;
-      if (older.environment_id !== undefined) next.environment_id = older.environment_id;
-      if (older.environment_label !== undefined) next.environment_label = older.environment_label;
-      changed = true;
-    }
-    const newerRank = this.confidenceRank(next.account_confidence);
-    const olderRank = this.confidenceRank(older.account_confidence);
-    const newerHasId = Boolean(next.account_id || next.account_email);
-    const olderHasId = Boolean(older.account_id || older.account_email);
-    if (olderRank > newerRank && olderHasId) {
-      next.account_id = older.account_id;
-      next.account_email = older.account_email;
-      next.account_confidence = older.account_confidence;
-      if (older.account_type && older.account_type !== 'unknown') next.account_type = older.account_type;
-      changed = true;
-    } else if (olderRank === newerRank && olderHasId) {
-      if (!newerHasId) {
-        if (older.account_id) next.account_id = older.account_id;
-        if (older.account_email) next.account_email = older.account_email;
-        if (older.account_type && older.account_type !== 'unknown' && (!next.account_type || next.account_type === 'unknown')) {
-          next.account_type = older.account_type;
-        }
-        changed = true;
-      } else if (UsageStatsManager.areAccountIdentitiesCompatible(next, older)) {
-        if (!next.account_id && older.account_id) {
-          next.account_id = older.account_id;
-          changed = true;
-        }
-        if (!next.account_email && older.account_email) {
-          next.account_email = older.account_email;
-          changed = true;
-        }
-        if (older.account_type && older.account_type !== 'unknown' && (!next.account_type || next.account_type === 'unknown')) {
-          next.account_type = older.account_type;
-          changed = true;
-        }
-      }
-    }
-    if (older.ingested_at && (!next.ingested_at || older.ingested_at < next.ingested_at)) {
-      next.ingested_at = older.ingested_at;
-      changed = true;
-    }
-    return changed ? next : null;
+    return mergeSharedOlderObservationIntoNewer(newer, older, { preserveTargetEnvironment: true });
   }
 
   private static shouldReplaceSyncReceipt(
@@ -1527,26 +1429,11 @@ export class UsageStatsManager {
   }
 
   private static computeEmptyExecutionCandidateKeys(sourceId: string, genIdx: number, environmentId?: string): string[] {
-    const base = createHash('sha256').update(JSON.stringify([sourceId, genIdx, ''])).digest('hex');
-    const cleanEnv = typeof environmentId === 'string' ? environmentId.trim() : '';
-    if (cleanEnv && cleanEnv !== 'local') {
-      const envKey = createHash('sha256').update(JSON.stringify([sourceId, genIdx, '', cleanEnv])).digest('hex');
-      if (envKey !== base) return [base, envKey];
-    }
-    return [base];
+    return computeSharedEmptyExecutionCandidateKeys(sourceId, genIdx, environmentId);
   }
 
   private static isCompatibleExecutionUpgrade(withExec: LedgerEvent, withoutExec: LedgerEvent): boolean {
-    if (!withExec.source_id || withExec.source_id !== withoutExec.source_id) return false;
-    if (typeof withExec.generation_index !== 'number' || withExec.generation_index !== withoutExec.generation_index) return false;
-    if (!withExec.execution?.trim() || withoutExec.execution?.trim()) return false;
-    if (!isCompatibleLegacyEventMatch(withExec, withoutExec)) return false;
-    const isUnknown = (m: string | undefined) => {
-      const l = (m ?? '').trim().toLowerCase();
-      return !l || l === 'unknown' || l === 'unknown model' || l === '未知模型';
-    };
-    if (!isUnknown(withExec.model) && !isUnknown(withoutExec.model) && withExec.model !== withoutExec.model) return false;
-    return true;
+    return isCompatibleExecutionBackfillMatch(withExec, withoutExec);
   }
 
   private resolveInMemoryConflictTarget(
@@ -3082,7 +2969,7 @@ export class UsageStatsManager {
     }).catch(() => {});
     return UsageStatsManager.awaitSharedInFlight(entry, signal);
   }
-  private async collectUsage(forceRefresh: boolean, accountId?: string, environmentId?: string, customRange?: CustomDateRange, requestSignal?: AbortSignal): Promise<TokenUsageSummary> {
+  private async collectUsage(forceRefresh: boolean, accountId?: string, environmentId?: string, customRange?: CustomDateRange, requestSignal?: AbortSignal, reportIngestionOnly = false): Promise<TokenUsageSummary> {
     const currentMappingEpoch = getModelMappingEpoch();
     if (currentMappingEpoch !== this.lastScanMappingEpoch) {
       this.lastScanMappingEpoch = currentMappingEpoch;
@@ -3530,6 +3417,40 @@ export class UsageStatsManager {
       return result;
     };
     if (this.largeLedger && !this.ledgerUnavailable) {
+      if (reportIngestionOnly) {
+        await this.syncLoadedLedgerWatermarks();
+        this.clearLedgerEventsMap();
+        const prior = this.cachedSummariesByAccount.get(cacheKey)?.data;
+        const effectiveDbCount = reuseRecentLargeScan ? this.lastLargeLedgerScanMeta!.dbPathsCount : dbPaths.length;
+        const effectiveDiscoveredBase = reuseRecentLargeScan
+          ? this.lastLargeLedgerScanMeta!.lastDiscoveredDatabaseCount
+          : (this.lastDiscoveredDatabaseCount || dbPaths.length);
+        const totalScanned = effectiveDbCount + archivedDbCount;
+        const totalDiscovered = effectiveDiscoveredBase + archivedDbCount;
+        const allWarnings = [...this.pricingWarnings, ...this.storageWarnings];
+        const isDegraded =
+          failedDatabasesCount > 0 ||
+          skippedLargeRecords > 0 ||
+          totalDiscovered > totalScanned ||
+          this.ledgerUnavailable ||
+          this.ledgerCorrupt ||
+          this.archivedUnavailable ||
+          this.storageWarnings.size > 0;
+        return {
+          ...(prior ?? ({} as TokenUsageSummary)),
+          availability: isDegraded ? 'partial' : 'complete',
+          has_error: isDegraded,
+          hasError: isDegraded,
+          databases_scanned: totalScanned,
+          databases_discovered: totalDiscovered,
+          generations_scanned: generationsScanned,
+          skipped_large_records: skippedLargeRecords,
+          failed_databases_count: failedDatabasesCount,
+          database_diagnostics: diagnostics,
+          pricing_warnings: allWarnings,
+          pricing_warning_codes: buildPricingWarningCodes(allWarnings),
+        };
+      }
       const largeResult = await runLargeLedgerAggregate();
       if (largeResult) return largeResult;
     }
@@ -3630,6 +3551,40 @@ export class UsageStatsManager {
     const rawPricing = await this.getBillingPricingTable();
     await this.loadRateLocks();
     if (this.largeLedger && !this.ledgerUnavailable) {
+      if (reportIngestionOnly) {
+        await this.syncLoadedLedgerWatermarks();
+        this.clearLedgerEventsMap();
+        const prior = this.cachedSummariesByAccount.get(cacheKey)?.data;
+        const effectiveDbCount = reuseRecentLargeScan ? this.lastLargeLedgerScanMeta!.dbPathsCount : dbPaths.length;
+        const effectiveDiscoveredBase = reuseRecentLargeScan
+          ? this.lastLargeLedgerScanMeta!.lastDiscoveredDatabaseCount
+          : (this.lastDiscoveredDatabaseCount || dbPaths.length);
+        const totalScanned = effectiveDbCount + archivedDbCount;
+        const totalDiscovered = effectiveDiscoveredBase + archivedDbCount;
+        const allWarnings = [...this.pricingWarnings, ...this.storageWarnings];
+        const isDegraded =
+          failedDatabasesCount > 0 ||
+          skippedLargeRecords > 0 ||
+          totalDiscovered > totalScanned ||
+          this.ledgerUnavailable ||
+          this.ledgerCorrupt ||
+          this.archivedUnavailable ||
+          this.storageWarnings.size > 0;
+        return {
+          ...(prior ?? ({} as TokenUsageSummary)),
+          availability: isDegraded ? 'partial' : 'complete',
+          has_error: isDegraded,
+          hasError: isDegraded,
+          databases_scanned: totalScanned,
+          databases_discovered: totalDiscovered,
+          generations_scanned: generationsScanned,
+          skipped_large_records: skippedLargeRecords,
+          failed_databases_count: failedDatabasesCount,
+          database_diagnostics: diagnostics,
+          pricing_warnings: allWarnings,
+          pricing_warning_codes: buildPricingWarningCodes(allWarnings),
+        };
+      }
       const largeResult = await runLargeLedgerAggregate();
       if (largeResult) return largeResult;
     }
@@ -4291,6 +4246,223 @@ export class UsageStatsManager {
     return false;
   }
 
+  private buildScopeOptionsFromRollup(rollup: LedgerScopeRollup): {
+    availableAccounts: AvailableAccountUsageOption[];
+    availableEnvironments: AvailableEnvironmentUsageOption[];
+  } {
+    const accountMap = new Map<string, AvailableAccountUsageOption>();
+    accountMap.set('all', { id: 'all', label: bt('usage.all_accounts'), type: 'all', total_tokens: 0, request_count: 0 });
+    for (const acc of this.knownAccounts) {
+      const key = acc.id || acc.email;
+      if (!key || accountMap.has(key)) continue;
+      accountMap.set(key, {
+        id: key,
+        label: acc.email || acc.name || key,
+        email: acc.email,
+        name: acc.name,
+        type: 'account',
+        total_tokens: 0,
+        request_count: 0,
+      });
+    }
+    if (this.currentAccountContext?.id || this.currentAccountContext?.email) {
+      const curId = this.currentAccountContext.id || this.currentAccountContext.email!;
+      const curEmail = this.currentAccountContext.email;
+      let alreadyExists = false;
+      for (const [k, opt] of accountMap.entries()) {
+        if (k === 'all') continue;
+        if (k === curId || (curEmail && opt.email && opt.email.toLowerCase() === curEmail.toLowerCase())) {
+          alreadyExists = true;
+          break;
+        }
+      }
+      if (!alreadyExists) {
+        accountMap.set(curId, {
+          id: curId,
+          label: curEmail || curId,
+          email: curEmail,
+          type: 'account',
+          total_tokens: 0,
+          request_count: 0,
+        });
+      }
+    }
+
+    const emailIds = new Map<string, Set<string>>();
+    const noteEmailId = (aid: string, em: string) => {
+      if (!aid || !em) return;
+      let set = emailIds.get(em);
+      if (!set) {
+        set = new Set();
+        emailIds.set(em, set);
+      }
+      set.add(aid);
+    };
+    for (const acc of this.knownAccounts) {
+      const aid = typeof acc.id === 'string' ? acc.id.trim() : '';
+      const em = typeof acc.email === 'string' ? acc.email.trim().toLowerCase() : '';
+      if (aid && !aid.includes('@') && em) noteEmailId(aid, em);
+    }
+    for (const row of rollup.accounts) {
+      if (row.account_id && !row.account_id.includes('@') && row.account_email_lower) {
+        noteEmailId(row.account_id, row.account_email_lower);
+      }
+    }
+    const conflictingEmails = new Set<string>();
+    for (const [em, ids] of emailIds.entries()) {
+      if (ids.size > 1) conflictingEmails.add(em);
+    }
+    const emailToAccountKey = new Map<string, string>();
+    for (const [k, opt] of accountMap.entries()) {
+      if (k !== 'all' && opt.email) {
+        const em = opt.email.toLowerCase();
+        if (!conflictingEmails.has(em) && !emailToAccountKey.has(em)) {
+          emailToAccountKey.set(em, k);
+        }
+      }
+    }
+
+    const allOpt = accountMap.get('all')!;
+    for (const row of rollup.accounts) {
+      allOpt.total_tokens = (allOpt.total_tokens ?? 0) + row.total_tokens;
+      allOpt.request_count = (allOpt.request_count ?? 0) + row.request_count;
+      if (!row.account_id && !row.account_email_lower) {
+        continue;
+      }
+      let targetKey: string | null = null;
+      if (row.account_id) {
+        targetKey = accountMap.has(row.account_id) ? row.account_id : null;
+      } else if (row.account_email_lower && !conflictingEmails.has(row.account_email_lower)) {
+        targetKey = emailToAccountKey.get(row.account_email_lower) ?? null;
+      }
+      if (!targetKey) {
+        const newKey = row.account_id || row.account_email_lower;
+        const label = row.account_email_lower || row.account_id;
+        if (!accountMap.has(newKey)) {
+          accountMap.set(newKey, {
+            id: newKey,
+            label,
+            email: row.account_email_lower || undefined,
+            type: 'account',
+            total_tokens: 0,
+            request_count: 0,
+          });
+        }
+        if (row.account_email_lower && !conflictingEmails.has(row.account_email_lower) && !emailToAccountKey.has(row.account_email_lower)) {
+          emailToAccountKey.set(row.account_email_lower, newKey);
+        }
+        targetKey = newKey;
+      }
+      const target = accountMap.get(targetKey)!;
+      target.total_tokens = (target.total_tokens ?? 0) + row.total_tokens;
+      target.request_count = (target.request_count ?? 0) + row.request_count;
+    }
+
+    const envStats = new Map<string, EnvAggregateCounters>();
+    const allSshEnvsSeen = new Map<string, string>();
+    for (const row of rollup.environments) {
+      const key = row.env_kind === 'ssh' ? row.env_id : 'local';
+      if (!key) continue;
+      if (row.env_kind === 'ssh') {
+        if (!allSshEnvsSeen.has(key) || (row.env_label && allSshEnvsSeen.get(key) === key)) {
+          allSshEnvsSeen.set(key, row.env_label || key);
+        }
+      }
+      const existing = envStats.get(key);
+      if (existing) {
+        existing.totalTokens += row.total_tokens;
+        existing.requestCount += row.request_count;
+        if (!existing.hostLabel && row.env_label) existing.hostLabel = row.env_label;
+      } else {
+        envStats.set(key, {
+          kind: row.env_kind,
+          hostLabel: row.env_label || (row.env_kind === 'ssh' ? key : ''),
+          totalTokens: row.total_tokens,
+          requestCount: row.request_count,
+          estimatedUsd: 0,
+        });
+      }
+    }
+    const { availableEnvironments } = buildAvailableEnvironments(
+      envStats,
+      allSshEnvsSeen,
+      this.onlineRemoteEnvironments,
+    );
+    return {
+      availableAccounts: [...accountMap.values()],
+      availableEnvironments,
+    };
+  }
+
+  private hasFreshLocalIngestionWindow(nowMs: number): boolean {
+    const freshSummary = this.cachedSummariesByAccount.get(this.getSummaryCacheKey('all', 'all'));
+    if (freshSummary && freshSummary.expiresAt > nowMs && !this.isSummaryLiveScanDegraded(freshSummary.data)) {
+      return true;
+    }
+    return Boolean(
+      this.largeLedger &&
+      this.largeLedgerBaselinePresent &&
+      !this.ledgerUnavailable &&
+      this.lastLargeLedgerScanMeta &&
+      this.lastLargeLedgerScanMeta.failedDatabasesCount === 0 &&
+      this.lastLargeLedgerScanMeta.skippedLargeRecords === 0 &&
+      (nowMs - this.lastLargeLedgerScanAtMs) < 30_000
+    );
+  }
+
+  private async ensureFreshLedgerForReport(
+    force: boolean,
+    effectiveSignal?: AbortSignal,
+  ): Promise<{
+    availableAccounts?: AvailableAccountUsageOption[];
+    availableEnvironments?: AvailableEnvironmentUsageOption[];
+    liveScanDegraded: boolean;
+  }> {
+    const allSummaryKey = this.getSummaryCacheKey('all', 'all');
+    const freshSummary = !force ? this.cachedSummariesByAccount.get(allSummaryKey) : undefined;
+    if (freshSummary && freshSummary.expiresAt > Date.now()) {
+      return {
+        availableAccounts: freshSummary.data.available_accounts,
+        availableEnvironments: freshSummary.data.available_environments,
+        liveScanDegraded: this.isSummaryLiveScanDegraded(freshSummary.data),
+      };
+    }
+    try {
+      while (this.pricingMutation) {
+        await this.pricingMutation.catch(() => {});
+        if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
+      }
+      if (!this.usageLedgerLoaded && this.ledger?.path && existsSync(this.ledger.path)) {
+        await this.loadUsageLedger().catch(() => {});
+        if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
+      }
+      const existingSummaryInFlight = this.inFlightByKey.get(allSummaryKey);
+      const summary = existingSummaryInFlight && (!force || existingSummaryInFlight.forced)
+        ? await UsageStatsManager.awaitSharedInFlight(existingSummaryInFlight, effectiveSignal)
+        : (this.largeLedger && !this.ledgerUnavailable)
+          ? await this.collectUsage(force, undefined, undefined, undefined, effectiveSignal, true)
+          : await this.getUsageSummary(force, undefined, undefined, undefined, effectiveSignal);
+      const liveScanDegraded = this.isSummaryLiveScanDegraded(summary);
+      if (liveScanDegraded) {
+        this.invalidateReportCachesForScanDegradation(false);
+      }
+      return {
+        availableAccounts: summary.available_accounts,
+        availableEnvironments: summary.available_environments,
+        liveScanDegraded,
+      };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError' || effectiveSignal?.aborted) throw err;
+      // 即使本机实时扫描暂不可用，仍允许基于已持久化 SQLite 账本只读出报告；但不写入成功缓存并立即失效旧成功缓存
+      this.invalidateReportCachesForScanDegradation(true);
+      return {
+        availableAccounts: undefined,
+        availableEnvironments: undefined,
+        liveScanDegraded: true,
+      };
+    }
+  }
+
   async getInsightsSummary(
     options: InsightsQueryOptions & { force?: boolean; signal?: AbortSignal } = {},
   ): Promise<InsightsReport & {
@@ -4327,14 +4499,17 @@ export class UsageStatsManager {
       const hit = this.insightsReportCache.get(cacheKey);
       if (hit) {
         if (hit.expiresAt > nowWallMs && hit.monoExpiresAt > nowMonoMs && nowWallMs >= hit.cachedWallMs) {
-          return this.registerInsightsSnapshot(hit.data, {
-            range: resolvedRange,
-            accountId: resolvedAccountId,
-            environmentId: resolvedEnvId,
-            locale: resolvedLocale,
-          });
+          if (nowWallMs - hit.cachedWallMs < 30_000 || this.hasFreshLocalIngestionWindow(nowWallMs)) {
+            return this.registerInsightsSnapshot(hit.data, {
+              range: resolvedRange,
+              accountId: resolvedAccountId,
+              environmentId: resolvedEnvId,
+              locale: resolvedLocale,
+            });
+          }
+        } else {
+          this.insightsReportCache.delete(cacheKey);
         }
-        this.insightsReportCache.delete(cacheKey);
       }
       const inFlight = this.insightsInFlight.get(cacheKey);
       if (inFlight && nowWallMs >= inFlight.startedWallMs) {
@@ -4344,32 +4519,10 @@ export class UsageStatsManager {
 
     const run = async (effectiveSignal?: AbortSignal) => {
       if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
-      let availableAccounts: AvailableAccountUsageOption[] | undefined;
-      let availableEnvironments: AvailableEnvironmentUsageOption[] | undefined;
-      let liveScanDegraded = false;
-      const freshSummary = options.force !== true ? this.cachedSummariesByAccount.get(this.getSummaryCacheKey('all', 'all')) : undefined;
-      if (freshSummary && freshSummary.expiresAt > Date.now()) {
-        availableAccounts = freshSummary.data.available_accounts;
-        availableEnvironments = freshSummary.data.available_environments;
-        if (this.isSummaryLiveScanDegraded(freshSummary.data)) {
-          liveScanDegraded = true;
-        }
-      } else {
-        try {
-          const summary = await this.getUsageSummary(options.force === true, undefined, undefined, undefined, effectiveSignal);
-          availableAccounts = summary.available_accounts;
-          availableEnvironments = summary.available_environments;
-          if (this.isSummaryLiveScanDegraded(summary)) {
-            liveScanDegraded = true;
-            this.invalidateReportCachesForScanDegradation(false);
-          }
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError' || effectiveSignal?.aborted) throw err;
-          // 即使本机实时扫描暂不可用，仍允许基于已持久化 SQLite 账本只读出洞察报告；但不写入成功缓存并立即失效旧成功缓存
-          liveScanDegraded = true;
-          this.invalidateReportCachesForScanDegradation(true);
-        }
-      }
+      const freshness = await this.ensureFreshLedgerForReport(options.force === true, effectiveSignal);
+      let availableAccounts = freshness.availableAccounts;
+      let availableEnvironments = freshness.availableEnvironments;
+      const liveScanDegraded = freshness.liveScanDegraded;
       if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
       if (liveScanDegraded && (this.insightsReportCache.size > 0 || this.annualReportCache.size > 0)) {
         this.invalidateReportCachesForScanDegradation(false);
@@ -4379,6 +4532,7 @@ export class UsageStatsManager {
       if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
       // D04/D20: Lock context & wall clock AFTER save queue drains and BEFORE dispatching worker query
       const queryWallStartMs = Date.now();
+      const queryMonoStartMs = performance.now();
       const preQueryContextKey = this.buildInsightsCacheContextKey();
       const postScanEmail = this.resolveAccountEmailForFilter(resolvedAccountId, options.accountEmail);
       const postScanPrefId = resolvedAccountId === 'all'
@@ -4397,7 +4551,22 @@ export class UsageStatsManager {
         resolvedLocale,
         preQueryContextKey,
       ]);
-      const report = await this.ledger.queryInsights({
+      // P2: If incremental local ingestion confirmed zero ledger/watermark changes, reuse the 5-minute watermarked cache immediately.
+      if (cacheable && !liveScanDegraded) {
+        const postScanHit = this.insightsReportCache.get(preQueryKey);
+        if (postScanHit) {
+          if (postScanHit.expiresAt > queryWallStartMs && postScanHit.monoExpiresAt > queryMonoStartMs && queryWallStartMs >= postScanHit.cachedWallMs) {
+            return this.registerInsightsSnapshot(postScanHit.data, {
+              range: resolvedRange,
+              accountId: resolvedAccountId,
+              environmentId: resolvedEnvId,
+              locale: resolvedLocale,
+            });
+          }
+          this.insightsReportCache.delete(preQueryKey);
+        }
+      }
+      const rawReport = await this.ledger.queryInsights({
         range: resolvedRange,
         accountId: resolvedAccountId,
         ...(postScanEmail ? { accountEmail: postScanEmail } : {}),
@@ -4407,7 +4576,14 @@ export class UsageStatsManager {
         nowMs: options.nowMs ?? queryWallStartMs,
         locale: resolvedLocale,
         includeEnvironmentTotals: true,
+        includeScopeRollup: true,
       }, effectiveSignal ? { signal: effectiveSignal } : undefined);
+      const { _scope_rollup: scopeRollup, ...report } = rawReport;
+      if (scopeRollup) {
+        const built = this.buildScopeOptionsFromRollup(scopeRollup);
+        availableAccounts = built.availableAccounts;
+        availableEnvironments = built.availableEnvironments;
+      }
       const breakdown = report.environment_breakdown;
       const scopedEnvironments: AvailableEnvironmentUsageOption[] | undefined = (() => {
         if (!availableEnvironments && !breakdown?.by_environment?.length) return availableEnvironments;
@@ -4498,8 +4674,8 @@ export class UsageStatsManager {
         if (this.insightsReportCache.size > 24) this.insightsReportCache.clear();
         this.insightsReportCache.set(preQueryKey, {
           data: result,
-          expiresAt: finishedWallMs + 45_000,
-          monoExpiresAt: performance.now() + 45_000,
+          expiresAt: finishedWallMs + 300_000,
+          monoExpiresAt: performance.now() + 300_000,
           cachedWallMs: Math.max(queryWallStartMs, finishedWallMs),
         });
       }
@@ -4551,14 +4727,17 @@ export class UsageStatsManager {
       const hit = this.annualReportCache.get(cacheKey);
       if (hit) {
         if (hit.expiresAt > nowWallMs && hit.monoExpiresAt > nowMonoMs && nowWallMs >= hit.cachedWallMs) {
-          return this.registerAnnualSnapshot(hit.data, {
-            requestedYearKey,
-            accountId: resolvedAccountId,
-            environmentId: resolvedEnvId,
-            locale: resolvedLocale,
-          });
+          if (nowWallMs - hit.cachedWallMs < 30_000 || this.hasFreshLocalIngestionWindow(nowWallMs)) {
+            return this.registerAnnualSnapshot(hit.data, {
+              requestedYearKey,
+              accountId: resolvedAccountId,
+              environmentId: resolvedEnvId,
+              locale: resolvedLocale,
+            });
+          }
+        } else {
+          this.annualReportCache.delete(cacheKey);
         }
-        this.annualReportCache.delete(cacheKey);
       }
       const inFlight = this.annualReportInFlight.get(cacheKey);
       if (inFlight && nowWallMs >= inFlight.startedWallMs) {
@@ -4568,32 +4747,10 @@ export class UsageStatsManager {
 
     const run = async (effectiveSignal?: AbortSignal) => {
       if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
-      let availableAccounts: AvailableAccountUsageOption[] | undefined;
-      let availableEnvironments: AvailableEnvironmentUsageOption[] | undefined;
-      let liveScanDegraded = false;
-      const freshSummary = options.force !== true ? this.cachedSummariesByAccount.get(this.getSummaryCacheKey('all', 'all')) : undefined;
-      if (freshSummary && freshSummary.expiresAt > Date.now()) {
-        availableAccounts = freshSummary.data.available_accounts;
-        availableEnvironments = freshSummary.data.available_environments;
-        if (this.isSummaryLiveScanDegraded(freshSummary.data)) {
-          liveScanDegraded = true;
-        }
-      } else {
-        try {
-          const summary = await this.getUsageSummary(options.force === true, undefined, undefined, undefined, effectiveSignal);
-          availableAccounts = summary.available_accounts;
-          availableEnvironments = summary.available_environments;
-          if (this.isSummaryLiveScanDegraded(summary)) {
-            liveScanDegraded = true;
-            this.invalidateReportCachesForScanDegradation(false);
-          }
-        } catch (err) {
-          if ((err as Error)?.name === 'AbortError' || effectiveSignal?.aborted) throw err;
-          // 降级只读历史 SQLite 账本；不写入成功缓存并立即失效旧成功缓存
-          liveScanDegraded = true;
-          this.invalidateReportCachesForScanDegradation(true);
-        }
-      }
+      const freshness = await this.ensureFreshLedgerForReport(options.force === true, effectiveSignal);
+      let availableAccounts = freshness.availableAccounts;
+      let availableEnvironments = freshness.availableEnvironments;
+      const liveScanDegraded = freshness.liveScanDegraded;
       if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
       if (liveScanDegraded && (this.insightsReportCache.size > 0 || this.annualReportCache.size > 0)) {
         this.invalidateReportCachesForScanDegradation(false);
@@ -4602,17 +4759,40 @@ export class UsageStatsManager {
       await this.ledgerSaveQueue.catch(() => {});
       if (effectiveSignal?.aborted) throw UsageStatsManager.createAbortError();
       const queryWallStartMs = Date.now();
+      const queryMonoStartMs = performance.now();
       const preQueryContextKey = this.buildInsightsCacheContextKey({ includeQuotaRevision: false });
       const postScanEmail = this.resolveAccountEmailForFilter(resolvedAccountId, options.accountEmail);
       const preQueryKey = this.buildReportCacheKey([requestedYearKey, resolvedAccountId, postScanEmail ?? '', resolvedEnvId, resolvedLocale, preQueryContextKey]);
-      const report = await this.ledger.queryAnnualReport({
+      // P2: If incremental local ingestion confirmed zero ledger/watermark changes, reuse the 5-minute watermarked cache immediately.
+      if (cacheable && !liveScanDegraded) {
+        const postScanHit = this.annualReportCache.get(preQueryKey);
+        if (postScanHit) {
+          if (postScanHit.expiresAt > queryWallStartMs && postScanHit.monoExpiresAt > queryMonoStartMs && queryWallStartMs >= postScanHit.cachedWallMs) {
+            return this.registerAnnualSnapshot(postScanHit.data, {
+              requestedYearKey,
+              accountId: resolvedAccountId,
+              environmentId: resolvedEnvId,
+              locale: resolvedLocale,
+            });
+          }
+          this.annualReportCache.delete(preQueryKey);
+        }
+      }
+      const rawReport = await this.ledger.queryAnnualReport({
         year: options.year,
         accountId: resolvedAccountId,
         ...(postScanEmail ? { accountEmail: postScanEmail } : {}),
         environmentId: resolvedEnvId,
         nowMs: options.nowMs ?? queryWallStartMs,
         locale: resolvedLocale,
+        includeScopeRollup: true,
       }, effectiveSignal ? { signal: effectiveSignal } : undefined);
+      const { _scope_rollup: scopeRollup, ...report } = rawReport;
+      if (scopeRollup) {
+        const built = this.buildScopeOptionsFromRollup(scopeRollup);
+        availableAccounts = built.availableAccounts;
+        availableEnvironments = built.availableEnvironments;
+      }
       const result = this.registerAnnualSnapshot(
         {
           ...report,
@@ -4641,8 +4821,8 @@ export class UsageStatsManager {
         if (this.annualReportCache.size > 16) this.annualReportCache.clear();
         this.annualReportCache.set(preQueryKey, {
           data: result,
-          expiresAt: finishedWallMs + 45_000,
-          monoExpiresAt: performance.now() + 45_000,
+          expiresAt: finishedWallMs + 300_000,
+          monoExpiresAt: performance.now() + 300_000,
           cachedWallMs: Math.max(queryWallStartMs, finishedWallMs),
         });
       }

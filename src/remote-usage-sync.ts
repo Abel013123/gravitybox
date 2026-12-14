@@ -872,32 +872,34 @@ export async function syncRemoteSessionUsage(
 
     let genRecords = Array.isArray(genRes.data) ? genRes.data : [];
     let genComplete = genRes.complete !== false;
-    const hitDuplicatePage = genRes.partialReason === 'duplicate_page';
-    // P1-16: When the remote language_server ignores generatorMetadataOffset and returns a duplicate page
-    // while resuming from genFetchOffset > 0, accepting those records at offset + i would mint fresh event_keys
-    // and double-count usage every 45s. Discard the duplicate replay and clear incomplete pagination.
+    let hitDuplicatePage = genRes.partialReason === 'duplicate_page';
+    // P1-16 + R-06: When the remote language_server ignores generatorMetadataOffset or hits an EOF duplicate page
+    // while resuming from genFetchOffset > 0, accepting records at offset + i would mint fresh event_keys and
+    // double-count usage. Instead, trigger a single offset=0 rescan so existing genIdx keys stay idempotent while
+    // still capturing any newly appended tail records without silent loss.
     if (hitDuplicatePage && genFetchOffset > 0) {
-      const stableReceipt: RemoteUsageSyncReceipt = {
-        source_id: remoteSourceId,
-        environment_id: environmentId,
-        cursor_offset: prevCursor,
-        step_offset: Math.max(prevStepOffset, stepCount),
-        last_modified_sec: Math.max(prevReceipt?.last_modified_sec ?? 0, lastModifiedSec),
-        step_count: Math.max(prevReceipt?.step_count ?? 0, stepCount),
-        committed_at: Math.max(nowSec, prevReceipt?.committed_at ?? 0),
-        ...(prevUnresolvedTsOffset !== undefined ? { unresolved_ts_offset: prevUnresolvedTsOffset } : {}),
-      };
-      trajectoriesScanned++;
-      scannedBatches.push({
-        sourceId: remoteSourceId,
-        isSideQuestion: sideQuestion,
-        hasForkCutoff: forkCutoff !== null,
-        parentCascadeIds,
-        events: [],
-        receipt: stableReceipt,
-        isComplete: true,
-      });
-      return;
+      const retryBudgetMs = remainingBudgetMs();
+      if (retryBudgetMs <= 0 || options.signal?.aborted) {
+        abortedByBudget = true;
+        return;
+      }
+      genFetchOffset = 0;
+      rescannedFromZero = true;
+      genRes = await target.rpcClient.getGeneratorMetadata(summary.cascadeId, 0, { budgetMs: retryBudgetMs });
+      if (finalized || abortedByBudget || options.signal?.aborted) return;
+      if (!genRes.ok) {
+        if (isAuthExpiredResult(genRes)) {
+          authExpired = true;
+          firstError = firstError ?? 'auth_expired';
+        } else {
+          trajectoriesFailed++;
+          firstError = firstError ?? genRes.reason;
+        }
+        return;
+      }
+      genRecords = Array.isArray(genRes.data) ? genRes.data : [];
+      genComplete = genRes.complete !== false;
+      hitDuplicatePage = genRes.partialReason === 'duplicate_page';
     }
     if (
       genFetchOffset > 0 &&
@@ -928,6 +930,7 @@ export async function syncRemoteSessionUsage(
       }
       genRecords = Array.isArray(genRes.data) ? genRes.data : [];
       genComplete = genRes.complete !== false;
+      hitDuplicatePage = genRes.partialReason === 'duplicate_page';
     }
     if (genRes.authExpired) {
       authExpired = true;
@@ -1009,7 +1012,7 @@ export async function syncRemoteSessionUsage(
             authExpired = true;
             firstError = firstError ?? 'auth_expired';
           }
-          if (stepsRes.complete === false) {
+          if (stepsRes.complete === false && stepsRes.partialReason !== 'duplicate_page') {
             stepsComplete = false;
           }
           steps = Array.isArray(stepsRes.data) ? stepsRes.data : [];
@@ -1215,7 +1218,7 @@ export async function syncRemoteSessionUsage(
 
     if (finalized || (abortedByBudget && !stepsDegradedByBudget) || options.signal?.aborted) return;
 
-    const isComplete = genComplete && stepsComplete && !genRes.authExpired;
+    const isComplete = (genComplete || hitDuplicatePage) && stepsComplete && !genRes.authExpired;
     let firstUnresolvedTsGenIdx: number | undefined;
     for (const ev of localEvents) {
       if (ev.timestamp_seconds <= 0) {
@@ -1275,18 +1278,18 @@ export async function syncRemoteSessionUsage(
       step_offset: nextStepOffset,
       last_modified_sec: resetWatermarkOnShortened
         ? (lastModifiedSec > 0 ? lastModifiedSec : (prevReceipt?.last_modified_sec ?? 0))
-        : (!effectiveIncomplete || hitDuplicatePage)
+        : !effectiveIncomplete
           ? Math.max(prevReceipt?.last_modified_sec ?? 0, lastModifiedSec)
           : (prevReceipt?.last_modified_sec ?? 0),
       step_count: resetWatermarkOnShortened
         ? stepCount
-        : (!effectiveIncomplete || hitDuplicatePage)
+        : !effectiveIncomplete
           ? Math.max(prevReceipt?.step_count ?? 0, stepCount)
           : (prevReceipt?.step_count ?? 0),
       committed_at: resetWatermarkOnShortened
         ? Math.max(nowSec, (prevReceipt?.committed_at ?? 0) + 1)
         : Math.max(nowSec, prevReceipt?.committed_at ?? 0),
-      ...(effectiveIncomplete && !hitDuplicatePage ? { incomplete: true } : {}),
+      ...(effectiveIncomplete ? { incomplete: true } : {}),
       ...(nextUnresolvedTsOffset !== undefined ? { unresolved_ts_offset: nextUnresolvedTsOffset } : {}),
     };
 
@@ -1663,6 +1666,7 @@ export class RemoteUsageSyncCoordinator {
     if (!bucket) {
       bucket = new Set<string>();
       this.knownExecutionIdsByEnv.set(envId, bucket);
+      this.pruneBoundedEnvMaps();
     }
     for (const execId of executionIds) {
       if (!execId) continue;
@@ -1764,6 +1768,7 @@ export class RemoteUsageSyncCoordinator {
           if (!orphanCounts) {
             orphanCounts = new Map<string, number>();
             this.orphanParentNotFoundCountsByEnv.set(envId, orphanCounts);
+            this.pruneBoundedEnvMaps();
           }
           if (orphanCounts.size > 500) {
             orphanCounts.clear();
@@ -1788,6 +1793,7 @@ export class RemoteUsageSyncCoordinator {
             },
             onIdentityObserved: info => {
               this.lastIdentityVerifiedAtByEnv.set(info.environmentId, info.observedAtMs);
+              this.pruneBoundedEnvMaps();
               this.onIdentityObserved?.(info);
             },
             nowMs: options?.nowMs,

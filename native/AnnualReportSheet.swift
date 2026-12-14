@@ -29,7 +29,7 @@ private final class AnnualReportWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c", !isEditingText {
             onCopyShortcut?()
             return true
@@ -50,19 +50,27 @@ private final class AnnualReportWindow: NSWindow {
                 return
             }
             if !isEditingText {
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                if flags.isEmpty, let ch = event.charactersIgnoringModifiers, ch.count == 1, let digit = Int(ch), digit >= 1, digit <= 7 {
+                // R-02: Arrow keys carry `.numericPad | .function` inside `.deviceIndependentFlagsMask`
+                // and Caps Lock sets `.capsLock`. Check only active modifier keys so arrows/digits work reliably.
+                let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                if mods.isEmpty, let ch = event.charactersIgnoringModifiers, ch.count == 1, let digit = Int(ch), digit >= 1, digit <= 7 {
                     onJumpToSlide?(digit - 1)
                     return
                 }
-                if flags.isEmpty {
+                if mods.isEmpty {
                     switch event.keyCode {
                     case 123:
                         onKeyNavigate?(-1)
                         return
-                    case 124, 49:
+                    case 124:
                         onKeyNavigate?(1)
                         return
+                    case 49:
+                        // Preserve Full Keyboard Access activation when a native NSControl button has focus
+                        if !(firstResponder is NSControl) {
+                            onKeyNavigate?(1)
+                            return
+                        }
                     default:
                         break
                     }
@@ -103,34 +111,34 @@ private final class AnnualReportWindow: NSWindow {
             return
         }
         if !isEditingText {
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if flags.isEmpty, let ch = event.charactersIgnoringModifiers, ch.count == 1, let digit = Int(ch), digit >= 1, digit <= 7 {
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if mods.isEmpty, let ch = event.charactersIgnoringModifiers, ch.count == 1, let digit = Int(ch), digit >= 1, digit <= 7 {
                 onJumpToSlide?(digit - 1)
                 return
             }
-            switch event.keyCode {
-            case 123: // Left arrow
-                onKeyNavigate?(-1)
-                return
-            case 124, 49: // Right arrow or Space
-                onKeyNavigate?(1)
-                return
-            default:
-                break
+            if mods.isEmpty {
+                switch event.keyCode {
+                case 123: // Left arrow
+                    onKeyNavigate?(-1)
+                    return
+                case 124: // Right arrow
+                    onKeyNavigate?(1)
+                    return
+                case 49: // Space
+                    if !(firstResponder is NSControl) {
+                        onKeyNavigate?(1)
+                        return
+                    }
+                default:
+                    break
+                }
             }
         }
         super.keyDown(with: event)
     }
 
-    /// D3: 支持触控板双指横向轻扫翻页（手势防抖 + 阈值判定，防止一次滑动连翻多页）。
+    /// D3: 触控板双指横向轻扫翻页统一在 `sendEvent` 前置处理，避免非滚动视图冒泡导致位移双重累加。
     override func scrollWheel(with event: NSEvent) {
-        guard !isEditingText else {
-            super.scrollWheel(with: event)
-            return
-        }
-        if handleHorizontalSwipeIfTriggered(event) {
-            return
-        }
         super.scrollWheel(with: event)
     }
 }
@@ -143,7 +151,10 @@ private final class OfflinePosterStageView: NSView, WKNavigationDelegate {
     private var pendingSlideIndex: Int = 0
     private var pendingDirection: Int = 0
     private var currentSlideIndex: Int = 0
+    private var renderedSlideIndex: Int = 0
     private var scrollableSlideIndex: Int? = nil
+    private var deckSlideCount: Int = 0
+    private var pendingHydration: (svgs: [String], scrollableIndex: Int?)? = nil
     private(set) var hasLoadedContent = false
 
     override init(frame frameRect: NSRect) {
@@ -191,30 +202,79 @@ private final class OfflinePosterStageView: NSView, WKNavigationDelegate {
         refreshBorderColor()
     }
 
-    func loadSlides(_ svgs: [String], initialIndex: Int, scrollableIndex: Int? = nil) {
+    /// 首帧分级加载：仅将当前激活页的 1 张 SVG 写入 WKWebView 立即渲染首帧，其余槽位留空待后台无闪烁补齐。
+    func loadProgressiveFirstFrame(totalCount: Int, activeIndex: Int, svg: String, scrollableIndex: Int? = nil) {
+        let trimmed = svg.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard totalCount > 0, !trimmed.isEmpty else { return }
+        let clamped = max(0, min(totalCount - 1, activeIndex))
+        var slots = Array(repeating: "", count: totalCount)
+        slots[clamped] = trimmed
+        loadSlidesInternal(slots, initialIndex: clamped, scrollableIndex: scrollableIndex, isPartial: true)
+    }
+
+    /// 后台无闪烁补齐剩余页面 SVG 到已就绪的 WKWebView 舞台；若舞台尚未初始化或页数不匹配则回退为整包载入。
+    func hydrateSlides(_ svgs: [String], activeIndex: Int, scrollableIndex: Int? = nil) {
         let cleaned = svgs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !cleaned.isEmpty else { return }
+        if deckSlideCount != cleaned.count || lastDeckHash == 0 {
+            loadSlides(cleaned, initialIndex: activeIndex, scrollableIndex: scrollableIndex)
+            return
+        }
+        scrollableSlideIndex = scrollableIndex
         var hasher = Hasher()
         for s in cleaned { hasher.combine(s) }
         hasher.combine(scrollableIndex ?? -1)
+        lastDeckHash = hasher.finalize()
+        guard isDeckReady else {
+            pendingHydration = (cleaned, scrollableIndex)
+            return
+        }
+        applyHydrationJavaScript(cleaned, scrollableIndex: scrollableIndex)
+    }
+
+    private func applyHydrationJavaScript(_ svgs: [String], scrollableIndex: Int?) {
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: svgs),
+              let jsonStr = String(data: jsonData, encoding: .utf8) else {
+            return
+        }
+        let scrollArg = scrollableIndex.map(String.init) ?? "-1"
+        webView.evaluateJavaScript("window.__gbHydrateSlides && window.__gbHydrateSlides(\(jsonStr), \(scrollArg))", completionHandler: nil)
+    }
+
+    func loadSlides(_ svgs: [String], initialIndex: Int, scrollableIndex: Int? = nil) {
+        let cleaned = svgs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        loadSlidesInternal(cleaned, initialIndex: initialIndex, scrollableIndex: scrollableIndex, isPartial: false)
+    }
+
+    private func loadSlidesInternal(_ slots: [String], initialIndex: Int, scrollableIndex: Int?, isPartial: Bool) {
+        guard !slots.isEmpty else { return }
+        var hasher = Hasher()
+        for s in slots { hasher.combine(s) }
+        hasher.combine(scrollableIndex ?? -1)
+        hasher.combine(isPartial)
         let h = hasher.finalize()
-        let clamped = max(0, min(cleaned.count - 1, initialIndex))
+        let clamped = max(0, min(slots.count - 1, initialIndex))
         scrollableSlideIndex = scrollableIndex
         if h == lastDeckHash && isDeckReady {
             showSlide(index: clamped, direction: 0)
             return
         }
         lastDeckHash = h
+        deckSlideCount = slots.count
+        pendingHydration = nil
         isDeckReady = false
         pendingSlideIndex = clamped
         pendingDirection = 0
         currentSlideIndex = clamped
+        renderedSlideIndex = clamped
 
-        let sections = cleaned.enumerated().map { idx, svg in
+        let sections = slots.enumerated().map { idx, svg in
             let isScroll = scrollableIndex == idx
             var cls = isScroll ? "slide slide-scroll" : "slide"
             if idx == clamped { cls += " active" }
-            return "<section class=\"\(cls)\" data-idx=\"\(idx)\">\(svg)</section>"
+            let hydratedAttr = svg.isEmpty ? "0" : "1"
+            return "<section class=\"\(cls)\" data-idx=\"\(idx)\" data-hydrated=\"\(hydratedAttr)\">\(svg)</section>"
         }.joined()
         let html = """
         <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><style>
@@ -263,6 +323,20 @@ private final class OfflinePosterStageView: NSView, WKNavigationDelegate {
           var cur = \(clamped);
           var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
           function baseClass(el){ return el.classList.contains('slide-scroll') ? 'slide slide-scroll' : 'slide'; }
+          window.__gbHydrateSlides = function(svgList, scrollIdx) {
+            if (!Array.isArray(svgList)) return;
+            for (var i = 0; i < slides.length && i < svgList.length; i++) {
+              var el = slides[i];
+              if (i === scrollIdx && !el.classList.contains('slide-scroll')) {
+                el.classList.add('slide-scroll');
+              }
+              if (el.getAttribute('data-hydrated') === '1' && i === cur) continue;
+              if (el.getAttribute('data-hydrated') !== '1' && typeof svgList[i] === 'string' && svgList[i]) {
+                el.innerHTML = svgList[i];
+                el.setAttribute('data-hydrated', '1');
+              }
+            }
+          };
           window.__gbGoToSlide = function(nextIdx, dir, reduceMotion) {
             if (nextIdx < 0 || nextIdx >= slides.length || nextIdx === cur) return;
             var prevEl = slides[cur];
@@ -301,6 +375,7 @@ private final class OfflinePosterStageView: NSView, WKNavigationDelegate {
         pendingSlideIndex = index
         pendingDirection = dir
         guard isDeckReady else { return }
+        renderedSlideIndex = index
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         webView.evaluateJavaScript("window.__gbGoToSlide(\(index), \(dir), \(reduceMotion ? "true" : "false"))", completionHandler: nil)
     }
@@ -319,13 +394,19 @@ private final class OfflinePosterStageView: NSView, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isDeckReady = true
         hasLoadedContent = lastDeckHash != 0
-        if pendingSlideIndex != currentSlideIndex {
+        if let pending = pendingHydration {
+            pendingHydration = nil
+            applyHydrationJavaScript(pending.svgs, scrollableIndex: pending.scrollableIndex)
+        }
+        if pendingSlideIndex != renderedSlideIndex {
             showSlide(index: pendingSlideIndex, direction: pendingDirection)
         }
     }
 
     func clear() {
         lastDeckHash = 0
+        deckSlideCount = 0
+        pendingHydration = nil
         isDeckReady = false
         hasLoadedContent = false
         webView.stopLoading()
@@ -407,6 +488,36 @@ private final class StoryProgressSegmentButton: NSButton {
             Design.track.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         }
+    }
+}
+
+/// 高可读性自适应磨砂底衬：抑制高透玻璃 Popover 浮在深色/浅色高饱和海报上时的背景透色干扰。
+private final class StylePopoverBackdropView: NSView {
+    override var isOpaque: Bool { false }
+    override var allowsVibrancy: Bool { false }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let alpha: CGFloat = reduceTransparency ? 1.0 : 0.90
+        let fill: NSColor = isDark
+            ? NSColor(srgbRed: 0.135, green: 0.142, blue: 0.175, alpha: alpha)
+            : NSColor(srgbRed: 0.972, green: 0.976, blue: 0.988, alpha: alpha)
+        let cornerRadius: CGFloat
+        if let parentRadius = superview?.layer?.cornerRadius, parentRadius > 0 {
+            cornerRadius = parentRadius
+        } else {
+            let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+            cornerRadius = major >= 26 ? 20 : 12
+        }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
+        fill.setFill()
+        path.fill()
     }
 }
 
@@ -685,11 +796,10 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
     private let toastView = FloatingGalleryToastView()
     private var toastHideWorkItem: DispatchWorkItem?
 
-    // Edit Popover controls (Theme + Language + Hide Cost + Optional Nickname)
+    // Edit Popover controls (Theme + Language + Optional Nickname)
     private var stylePopover: NSPopover?
     private let themeSegment: DesignSegmentedControl
     private let languageSegment: DesignSegmentedControl
-    private let hideCostSwitch = NSSwitch()
     private let nicknameField = NSTextField()
     private var nicknameApplyButton: NSButton!
     private let nicknameWarningLabel = text("", size: 10.5, weight: .medium, color: Design.warningText, wrap: true)
@@ -701,7 +811,7 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
     private var hasData = true
     private var dataAvailability: String = "complete"
     private(set) var isLoadingPreview = false
-    private var currentSlideIndex = 0
+    private(set) var currentSlideIndex = 0
     private var selectedYearToken: String
     private var availableYears: [Int]
     private var exporting = false
@@ -780,8 +890,8 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
         win.onCopyShortcut = { [weak self] in self?.copyCurrentPosterImage() }
         win.onEscape = { [weak self] in self?.handleEscapeKey() }
 
-        let isDarkApp = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        themeSegment.selectedSegment = isDarkApp ? 0 : 1
+        // Orbit 星轨主题默认以深色宇宙模式开场；浅色仍保留在样式菜单按需切换。
+        themeSegment.selectedSegment = 0
         themeSegment.target = self
         themeSegment.action = #selector(themeChanged)
 
@@ -789,12 +899,6 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
         languageSegment.target = self
         languageSegment.action = #selector(languageChanged)
         languageSegment.identifier = NSUserInterfaceItemIdentifier("annual-poster-language-segment")
-
-        hideCostSwitch.controlSize = .small
-        hideCostSwitch.state = .off
-        hideCostSwitch.target = self
-        hideCostSwitch.action = #selector(hideCostChanged)
-        hideCostSwitch.identifier = NSUserInterfaceItemIdentifier("annual-hide-cost-switch")
 
         nicknameField.placeholderString = L10n.t("insights.ui.export.nickname_placeholder", fallback: "可选署名（默认匿名）")
         nicknameField.font = .systemFont(ofSize: 12)
@@ -1160,12 +1264,15 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
             didInvokeDismiss = true
             onDismiss?()
         }
-        app.syncActivationPolicy()
+        let hostApp = app
+        DispatchQueue.main.async {
+            hostApp.syncActivationPolicy()
+        }
     }
 
     private func showToast(_ message: String, isError: Bool = false, duration: TimeInterval = 2.2) {
         toastHideWorkItem?.cancel()
-        toastView.configure(message: message, isError: isError)
+        toastView.configure(message: app.maskSensitiveText(message), isError: isError)
         toastView.isHidden = false
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
@@ -1195,19 +1302,15 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
         nicknameWarningLabel.isHidden = true
         nicknameApplyButton.isEnabled = true
 
-        let themeLbl = text(L10n.t("annual_report.ui.poster_theme_label", fallback: "海报主题"), size: 12, weight: .semibold, color: Design.secondary)
+        let themeLbl = text(L10n.t("annual_report.ui.poster_theme_label", fallback: "海报主题"), size: 12, weight: .semibold, color: Design.primary)
         let themeRow = horizontal([themeLbl, flexibleSpace(), themeSegment], spacing: 10)
         themeRow.alignment = .centerY
 
-        let langLbl = text(L10n.t("annual_report.ui.poster_language_label", fallback: "海报语言"), size: 12, weight: .semibold, color: Design.secondary)
+        let langLbl = text(L10n.t("annual_report.ui.poster_language_label", fallback: "海报语言"), size: 12, weight: .semibold, color: Design.primary)
         let langRow = horizontal([langLbl, flexibleSpace(), languageSegment], spacing: 10)
         langRow.alignment = .centerY
 
-        let hideCostLbl = text(L10n.t("annual_report.ui.hide_equivalent_cost", fallback: "隐藏等效金额"), size: 12, weight: .semibold, color: Design.secondary)
-        let hideCostRow = horizontal([hideCostLbl, flexibleSpace(), hideCostSwitch], spacing: 10)
-        hideCostRow.alignment = .centerY
-
-        let nickLbl = text(L10n.t("annual_report.ui.nickname_label", fallback: "可选署名"), size: 12, weight: .semibold, color: Design.secondary)
+        let nickLbl = text(L10n.t("annual_report.ui.nickname_label", fallback: "可选署名"), size: 12, weight: .semibold, color: Design.primary)
         let nickRow = horizontal([nicknameField, nicknameApplyButton], spacing: 6)
         nickRow.alignment = .centerY
         let privacyHint = text(
@@ -1217,12 +1320,12 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
             wrap: true
         )
 
-        let stack = vertical([themeRow, langRow, hideCostRow, nickLbl, nickRow, nicknameWarningLabel, privacyHint], spacing: 9)
+        let stack = vertical([themeRow, langRow, nickLbl, nickRow, nicknameWarningLabel, privacyHint], spacing: 9)
         stack.detachesHiddenViews = true
         for child in stack.arrangedSubviews { fillWidth(child, in: stack) }
 
         let vc = NSViewController()
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 304, height: 224))
+        let content = StylePopoverBackdropView(frame: NSRect(x: 0, y: 0, width: 304, height: 194))
         content.addSubview(stack)
         pin(stack, to: content, inset: 13)
         content.widthAnchor.constraint(equalToConstant: 304).isActive = true
@@ -1326,12 +1429,6 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
         fetchAnnualReport(preserveSlideIndex: true)
     }
 
-    @objc private func hideCostChanged() {
-        guard hasData else { return }
-        previewPageSvgs = []
-        fetchPreviewSvgs()
-    }
-
     func controlTextDidChange(_ obj: Notification) {
         var current = nicknameField.stringValue
         if current.count > Self.maxNicknameLength {
@@ -1422,10 +1519,6 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
 
     private func activePosterLocale() -> String {
         languageSegment.selectedSegment == 1 ? "en" : "zh-Hans"
-    }
-
-    private func isHideEquivalentCostEnabled() -> Bool {
-        hideCostSwitch.state == .on
     }
 
     private func fetchAnnualReport(preserveSlideIndex: Bool = false) {
@@ -1545,18 +1638,65 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
             "theme": activePosterTheme(),
             "locale": activePosterLocale(),
             "hideProgressDots": true,
-            "hideEquivalentCost": isHideEquivalentCostEnabled(),
+            "hideEquivalentCost": true,
             "aspect": "3:4",
             "nickname": nickname
         ]
         if let snapId = reportSnapshotId, !snapId.isEmpty {
             basePayload["snapshotId"] = snapId
         }
+        let expectedTotal = max(1, totalGalleryPages)
+        let targetIdx = max(0, min(expectedTotal - 1, currentSlideIndex))
+        let isLongTarget = slides.count > 0 && targetIdx == slides.count
+        let longScrollIdx: Int? = slides.isEmpty ? nil : slides.count
+
         var slidesPayload = basePayload
         slidesPayload["kind"] = "annual_pdf_pages"
         var longPayload = basePayload
         longPayload["kind"] = "annual_long"
 
+        var fullDeckApplied = false
+        var firstFrameApplied = false
+        var expiredHandled = false
+
+        let handleExpired = { [weak self] in
+            guard let self, reqSeq == self.previewRequestSeq, !expiredHandled else { return }
+            expiredHandled = true
+            self.setLoadingOverlayVisible(false)
+            self.reportSnapshotId = nil
+            self.fetchAnnualReport(preserveSlideIndex: true)
+        }
+
+        // Stage 1: 首帧优先拉取当前激活页（单页 ~100KB），立即渲染并解除加载遮罩
+        if !isLongTarget, slides.indices.contains(targetIdx) {
+            var firstPayload = basePayload
+            firstPayload["kind"] = "annual_slide"
+            firstPayload["slideId"] = (slides[targetIdx]["id"] as? String) ?? "cover"
+            app.bridge.send(firstPayload) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self, reqSeq == self.previewRequestSeq, !fullDeckApplied, !expiredHandled else { return }
+                    if case .failure(let err) = result, (err as? BackendFailure)?.errorCode == "snapshot_expired" {
+                        handleExpired()
+                        return
+                    }
+                    if case .success(let value) = result, let svg = value["svg"] as? String, !svg.isEmpty {
+                        firstFrameApplied = true
+                        var sparse = Array(repeating: "", count: expectedTotal)
+                        sparse[targetIdx] = svg
+                        self.previewPageSvgs = sparse
+                        self.posterStage.loadProgressiveFirstFrame(
+                            totalCount: expectedTotal,
+                            activeIndex: targetIdx,
+                            svg: svg,
+                            scrollableIndex: longScrollIdx
+                        )
+                        self.setLoadingOverlayVisible(false)
+                    }
+                }
+            }
+        }
+
+        // Stage 2: 后台并发补齐全部 6 页单页 + 第 7 页年度长卷并无闪烁注入舞台
         let group = DispatchGroup()
         var slideSvgs: [String] = []
         var longSvg: String? = nil
@@ -1583,7 +1723,7 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
         }
 
         group.enter()
-        app.bridge.send(longPayload) { result in
+        app.bridge.send(longPayload) { [weak self] result in
             DispatchQueue.main.async {
                 defer { group.leave() }
                 if case .failure(let err) = result, (err as? BackendFailure)?.errorCode == "snapshot_expired" {
@@ -1592,18 +1732,31 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
                 }
                 if case .success(let value) = result, let svg = value["svg"] as? String, !svg.isEmpty {
                     longSvg = svg
+                    if let self, isLongTarget, reqSeq == self.previewRequestSeq, !fullDeckApplied, !expiredHandled {
+                        firstFrameApplied = true
+                        var sparse = Array(repeating: "", count: expectedTotal)
+                        sparse[targetIdx] = svg
+                        self.previewPageSvgs = sparse
+                        self.posterStage.loadProgressiveFirstFrame(
+                            totalCount: expectedTotal,
+                            activeIndex: targetIdx,
+                            svg: svg,
+                            scrollableIndex: longScrollIdx
+                        )
+                        self.setLoadingOverlayVisible(false)
+                    }
                 }
             }
         }
 
         group.notify(queue: .main) { [weak self] in
             guard let self, reqSeq == self.previewRequestSeq else { return }
-            self.setLoadingOverlayVisible(false)
             if expired {
-                self.reportSnapshotId = nil
-                self.fetchAnnualReport(preserveSlideIndex: true)
+                handleExpired()
                 return
             }
+            fullDeckApplied = true
+            self.setLoadingOverlayVisible(false)
             var combined = slideSvgs
             var scrollIdx: Int? = nil
             if let longSvg {
@@ -1611,7 +1764,11 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
                 combined.append(longSvg)
             }
             self.previewPageSvgs = combined
-            self.posterStage.loadSlides(combined, initialIndex: self.currentSlideIndex, scrollableIndex: scrollIdx)
+            if firstFrameApplied {
+                self.posterStage.hydrateSlides(combined, activeIndex: self.currentSlideIndex, scrollableIndex: scrollIdx)
+            } else {
+                self.posterStage.loadSlides(combined, initialIndex: self.currentSlideIndex, scrollableIndex: scrollIdx)
+            }
         }
     }
 
@@ -1683,155 +1840,37 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
         posterStage.captureSnapshot(completion: completion)
     }
 
-    private func buildZeroPiiShareCaption() -> String {
-        let isEn = activePosterLocale() == "en"
-        let isAllTime = (report?["is_all_time"] as? Bool) ?? (selectedYearToken == "all_time")
-        let isRolling365 = (report?["is_rolling_365"] as? Bool) ?? (selectedYearToken == "rolling_365")
-        let yearNum = (report?["year"] as? NSNumber)?.intValue
-        let period = (report?["period_label"] as? String) ?? selectedYearToken
-        let coverageDict = report?["coverage"] as? [String: Any]
-        let activeDays = (coverageDict?["active_days"] as? NSNumber)?.intValue ?? 0
-        let totals = report?["totals"] as? [String: Any]
-        let totalTokens = (totals?["total_tokens"] as? NSNumber)?.doubleValue ?? 0
-        let hitPct = (totals?["overall_cache_hit_pct"] as? NSNumber)?.doubleValue ?? 0
-        let savedUsd = (totals?["total_cache_saved_usd"] as? NSNumber)?.doubleValue ?? 0
-        let pricingCoverage = (totals?["pricing_coverage"] as? String) ?? ""
-        let pricedTokenPct = (totals?["priced_token_pct"] as? NSNumber)?.doubleValue ?? 0
-        let modelBond = report?["model_bond"] as? [String: Any]
-        let topModel = ((modelBond?["top_model_display_name"] as? String) ?? (modelBond?["top_model"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let profile = report?["profile"] as? [String: Any]
-        let archId = (profile?["archetype_id"] as? String) ?? ""
-        let rawArchetype = (profile?["archetype_title"] as? String) ?? ""
-        let archetype = (archId != "calibrating" && archId != "uncalibrated") ? rawArchetype.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-
-        let tokenStr: String
-        if totalTokens >= 1_000_000_000 {
-            tokenStr = String(format: "%.2fB", totalTokens / 1_000_000_000)
-        } else if totalTokens >= 1_000_000 {
-            tokenStr = String(format: "%.2fM", totalTokens / 1_000_000)
-        } else if totalTokens >= 1_000 {
-            tokenStr = String(format: "%.1fK", totalTokens / 1_000)
-        } else {
-            tokenStr = "\(Int(totalTokens.rounded()))"
-        }
-        let savedStr: String
-        if savedUsd >= 100 {
-            savedStr = "$\(Int(savedUsd.rounded()).formatted(.number.grouping(.automatic)))"
-        } else {
-            savedStr = String(format: "$%.2f", savedUsd)
-        }
-        let isPartialPricing = pricingCoverage == "partial"
-        let hasSaved = !isHideEquivalentCostEnabled()
-            && pricingCoverage != "unpriced"
-            && pricingCoverage != "empty"
-            && savedUsd > 0
-            && (!isPartialPricing || pricedTokenPct > 0)
-        let pctStr = abs(pricedTokenPct - pricedTokenPct.rounded()) < 0.05
-            ? String(format: "%.0f%%", pricedTokenPct)
-            : String(format: "%.1f%%", pricedTokenPct)
-        let hitStr = abs(hitPct - hitPct.rounded()) < 0.05
-            ? String(format: "%.0f%%", hitPct)
-            : String(format: "%.1f%%", hitPct)
-
-        if isEn {
-            let lead: String
-            if isAllTime {
-                lead = "\(activeDays) active days with Antigravity (All Time)"
-            } else if isRolling365 {
-                lead = "\(activeDays) active days with Antigravity over the last 365 days"
-            } else if let y = yearNum {
-                lead = "\(activeDays) active days with Antigravity in \(y)"
-            } else {
-                lead = "\(activeDays) active days with Antigravity (\(period))"
-            }
-            var parts: [String] = ["\(tokenStr) tokens in motion"]
-            if hasSaved {
-                if isPartialPricing {
-                    parts.append("\(savedStr) saved on priced subset (\(pctStr) priced) via prompt caching")
-                } else {
-                    parts.append("\(savedStr) saved via prompt caching")
-                }
-            } else {
-                parts.append("\(hitStr) prompt cache hit rate")
-            }
-            if !topModel.isEmpty { parts.append("led by \(topModel)") }
-            let personaPart: String
-            if archetype.isEmpty {
-                personaPart = ""
-            } else if isAllTime {
-                personaPart = " My persona: \(archetype)."
-            } else if let y = yearNum {
-                personaPart = " My \(y) persona: \(archetype)."
-            } else {
-                personaPart = " My persona: \(archetype)."
-            }
-            return "\(lead) — \(parts.joined(separator: ", ")).\(personaPart) #GravityBox"
-        }
-
-        let leadZh: String
-        if isAllTime {
-            leadZh = "全历史和 Antigravity 并肩编码 \(activeDays) 天"
-        } else if isRolling365 {
-            leadZh = "近 365 天和 Antigravity 并肩编码 \(activeDays) 天"
-        } else if let y = yearNum {
-            leadZh = "\(y)年和 Antigravity 并肩编码 \(activeDays) 天"
-        } else {
-            leadZh = "\(period)和 Antigravity 并肩编码 \(activeDays) 天"
-        }
-        var partsZh: [String] = ["\(tokenStr) 算力流转"]
-        if hasSaved {
-            if isPartialPricing {
-                partsZh.append("已计价部分（覆盖 \(pctStr)）缓存省下 \(savedStr)")
-            } else {
-                partsZh.append("上下文缓存省下 \(savedStr)")
-            }
-        } else {
-            partsZh.append("缓存综合命中率 \(hitStr)")
-        }
-        if !topModel.isEmpty { partsZh.append("主力引擎 \(topModel)") }
-        let personaZh: String
-        if archetype.isEmpty {
-            personaZh = ""
-        } else if isAllTime {
-            personaZh = "——我的工程师画像是「\(archetype)」"
-        } else {
-            personaZh = "——我的年度画像是「\(archetype)」"
-        }
-        return "\(leadZh)，\(partsZh.joined(separator: "，"))\(personaZh)。#GravityBox"
-    }
-
-    @objc private func copyShareCaption() {
-        guard hasData else { return }
-        let caption = buildZeroPiiShareCaption()
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(caption, forType: .string)
-        showToast(L10n.t("annual_report.ui.copied_share_caption", fallback: "已复制零隐私分享文案到剪贴板"))
-    }
-
     @objc private func showShareMenu() {
         guard hasData, !exporting else { return }
         let menu = NSMenu()
-        let entries: [(String, Selector, String, Bool, String)] = [
-            (L10n.t("annual_report.ui.share_current_system", fallback: "系统分享当前页…"), #selector(shareCurrentPosterViaSystem), "square.and.arrow.up", false, ""),
-            (L10n.t("annual_report.ui.copy_image", fallback: "复制图片"), #selector(copyCurrentPosterImage), "doc.on.doc", false, "c"),
-            (L10n.t("annual_report.ui.export_current_png", fallback: "保存当前页 PNG…"), #selector(exportCurrentSlidePng), "photo", true, ""),
-            (L10n.t("annual_report.ui.export_all_pngs", fallback: "批量保存全部 6 张 PNG…"), #selector(exportAllSlidesPngBatch), "square.grid.2x2", false, ""),
-            (L10n.t("annual_report.ui.export_long", fallback: "整年拼接长图 PNG…"), #selector(exportLongPng), "photo.stack", false, ""),
-            (L10n.t("annual_report.ui.export_pdf", fallback: "完整报告 PDF（6 页）…"), #selector(exportPdf), "doc.richtext", false, ""),
-            (L10n.t("annual_report.ui.copy_share_caption", fallback: "复制分享文案"), #selector(copyShareCaption), "text.quote", true, "")
-        ]
-        for entry in entries {
-            if entry.3 { menu.addItem(.separator()) }
-            let item = NSMenuItem(title: entry.0, action: entry.1, keyEquivalent: entry.4)
-            if !entry.4.isEmpty { item.keyEquivalentModifierMask = .command }
+        func addSectionHeader(_ title: String) {
+            if #available(macOS 14.0, *) {
+                menu.addItem(.sectionHeader(title: title))
+            } else {
+                let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                menu.addItem(header)
+            }
+        }
+        func addAction(_ title: String, _ action: Selector, _ symbol: String, key: String = "") {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            if !key.isEmpty { item.keyEquivalentModifierMask = .command }
             item.target = self
-            if let img = NSImage(systemSymbolName: entry.2, accessibilityDescription: nil) {
+            if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
                 img.isTemplate = true
                 item.image = img
             }
             menu.addItem(item)
         }
+        addSectionHeader(L10n.t("annual_report.ui.share_section_current", fallback: "当前页"))
+        addAction(L10n.t("annual_report.ui.copy_image", fallback: "复制图片"), #selector(copyCurrentPosterImage), "doc.on.doc", key: "c")
+        addAction(L10n.t("annual_report.ui.export_current_png", fallback: "保存图片…"), #selector(exportCurrentSlidePng), "photo")
+        addAction(L10n.t("annual_report.ui.share_current_system", fallback: "系统分享…"), #selector(shareCurrentPosterViaSystem), "square.and.arrow.up")
+        menu.addItem(.separator())
+        addSectionHeader(L10n.t("annual_report.ui.share_section_full", fallback: "整份回顾"))
+        addAction(L10n.t("annual_report.ui.export_all_pngs", fallback: "保存全部 6 张…"), #selector(exportAllSlidesPngBatch), "square.grid.2x2")
+        addAction(L10n.t("annual_report.ui.export_long", fallback: "保存年度长图…"), #selector(exportLongPng), "photo.stack")
+        addAction(L10n.t("annual_report.ui.export_pdf", fallback: "导出 PDF…"), #selector(exportPdf), "doc.richtext")
         Design.popUpMenu(menu, below: shareButton, spacing: 4)
     }
 
@@ -1888,7 +1927,7 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
             prompt: L10n.t("annual_report.ui.export_all_dir_prompt", fallback: "选择保存 6 张年度海报的文件夹"),
             stateDir: app.state
         ) { [weak self] folderResult in
-            guard let self else { return }
+            guard let self, !self.didInvokeDismiss, self.sheet.isVisible else { return }
             switch folderResult {
             case .failure(let err):
                 self.finishExport(error: err.localizedDescription)
@@ -1913,14 +1952,14 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
                     "environmentId": self.environmentId,
                     "theme": self.activePosterTheme(),
                     "locale": self.activePosterLocale(),
-                    "hideEquivalentCost": self.isHideEquivalentCostEnabled(),
+                    "hideEquivalentCost": true,
                     "aspect": "3:4",
                     "nickname": validNickname,
                     "snapshotId": activeSnapId
                 ]
                 self.app.bridge.send(payload) { [weak self] result in
                     DispatchQueue.main.async {
-                        guard let self else { return }
+                        guard let self, !self.didInvokeDismiss, self.sheet.isVisible else { return }
                         switch result {
                         case .failure(let err):
                             if (err as? BackendFailure)?.errorCode == "snapshot_expired" {
@@ -2017,7 +2056,7 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
             "environmentId": environmentId,
             "theme": activePosterTheme(),
             "locale": activePosterLocale(),
-            "hideEquivalentCost": isHideEquivalentCostEnabled(),
+            "hideEquivalentCost": true,
             "aspect": "3:4",
             "nickname": validNickname,
             "snapshotId": activeSnapId
@@ -2029,7 +2068,7 @@ final class AnnualReportSheetController: NSObject, NSWindowDelegate, NSTextField
 
         app.bridge.send(payload) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.didInvokeDismiss, self.sheet.isVisible else { return }
                 switch result {
                 case .failure(let err):
                     if (err as? BackendFailure)?.errorCode == "snapshot_expired" {

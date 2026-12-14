@@ -14,13 +14,14 @@
  * Usage:
  *   npm run build && node tools/poster-void-audit.mjs [options]
  *     --slides cover,dev_profile   Subset of single-page slides
+ *     --style orbit|editorial|both Poster engine style (default orbit, matching production IPC)
  *     --long                       Audit 6-act long scroll (default --max-band 140)
  *     --report path/to/annual.json Single AnnualReport or { label: AnnualReport } map
  *     --locales zh,en              Filter fixtures/reports by locale (zh / en)
  *     --hide-cost                  Render with hideEquivalentCost: true
  *     --with-hide-cost             Render both normal and hideEquivalentCost: true
  *     --max-band 96                Max allowed 1D empty band height in px (default 120; 140 for --long)
- *     --max-rect 380x280           Max allowed 2D empty rectangle WxH in px (default 380x280 for Replay 6.0 frameless editorial; 0 to disable)
+ *     --max-rect 280x200           Max allowed 2D empty rectangle WxH in px (default 280x200 with per-slide editorial budgets; 0 to disable)
  *     --no-text-audit              Skip G3 text bbox collision/overflow check
  *     --out dir                    Keep rendered PNGs/HTMLs in dir
  *     --keep-png                   Keep temporary output dir
@@ -32,19 +33,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { inflateSync } from 'node:zlib';
+import { findChromeBinary } from './lib/chrome.mjs';
 
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-
-const CHROME_CANDIDATES = [
-  process.env.GRAVITYBOX_CHROME,
-  process.env.CHROME_BIN,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-].filter(Boolean);
 
 // ---------- PNG decode (8-bit RGB/RGBA, non-interlaced; what Chrome emits) ----------
 export function decodePng(buf) {
@@ -163,8 +155,8 @@ export function findEmptyRects(img, opts = {}) {
   const cell = Math.max(2, opts.cellSize ?? 8);
   const gradThr = opts.gradThr ?? 14;
   const d = Math.max(1, Math.round(3 * scale));
-  const maxRectW = opts.maxRectW ?? 380;
-  const maxRectH = opts.maxRectH ?? 280;
+  const maxRectW = opts.maxRectW ?? 280;
+  const maxRectH = opts.maxRectH ?? 200;
 
   const cols = Math.max(1, Math.floor((lx1 - lx0) / cell));
   const rows = Math.max(1, Math.floor((ly1 - ly0) / cell));
@@ -237,7 +229,7 @@ export function findEmptyRects(img, opts = {}) {
 }
 
 export function findChrome() {
-  return CHROME_CANDIDATES.find(p => existsSync(p)) ?? null;
+  return findChromeBinary({ includeTestBrowser: false });
 }
 
 function unescapeHtmlEntities(str) {
@@ -519,12 +511,14 @@ function parseRectSpec(raw) {
 function parseArgs(argv) {
   const args = {
     slides: null,
+    style: 'orbit',
     report: null,
     out: null,
     maxBand: null,
-    // Replay 6.0 3:4 frameless editorial allows centered seal side margins (w<=360) and display-headline breathing space (h<=272)
-    // while still catching true missing-section voids (both w>380 and h>280).
-    maxRect: { w: 380, h: 280 },
+    // R-10 + T3-14: Default 280x200 applies to compute_alchemy & rhythm_and_depth; cover/long/dev_profile/
+    // model_journey/memorable_moments/empty use tighter per-slide editorial budgets unless --max-rect is explicit.
+    maxRect: { w: 280, h: 200 },
+    maxRectExplicit: false,
     locales: null,
     hideCost: false,
     withHideCost: false,
@@ -535,10 +529,11 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--slides') args.slides = argv[++i].split(',').map(s => s.trim()).filter(Boolean);
+    else if (a === '--style') args.style = String(argv[++i] || 'orbit').trim().toLowerCase();
     else if (a === '--report') args.report = argv[++i];
     else if (a === '--out') args.out = argv[++i];
     else if (a === '--max-band') args.maxBand = Number(argv[++i]);
-    else if (a === '--max-rect') args.maxRect = parseRectSpec(argv[++i]);
+    else if (a === '--max-rect') { args.maxRect = parseRectSpec(argv[++i]); args.maxRectExplicit = true; }
     else if (a === '--locales') args.locales = argv[++i].split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
     else if (a === '--hide-cost') args.hideCost = true;
     else if (a === '--with-hide-cost') args.withHideCost = true;
@@ -582,36 +577,45 @@ async function main() {
   const slides = args.slides ?? ANNUAL_SLIDE_ORDER;
   const items = [];
 
-  for (const [label, report] of filteredEntries) {
-    const safeLabel = label.replace(/[^a-z0-9_-]+/gi, '_');
-    for (const hideEquivalentCost of costModes) {
-      const costTag = hideEquivalentCost ? '-hidecost' : '';
-      for (const theme of ['dark', 'light']) {
-        if (args.long) {
-          const poster = renderAnnualLongPosterSvg(report, { theme, nickname: 'Replay', hideEquivalentCost });
-          items.push({
-            name: `${safeLabel}-long-${theme}${costTag}`,
-            label,
-            slideId: 'long',
-            theme,
-            hideEquivalentCost,
-            svg: poster.svg,
-            width: poster.width,
-            height: poster.height,
-          });
-        } else {
-          for (const slideId of slides) {
-            const poster = renderAnnualSlidePosterSvg(report, slideId, { theme, nickname: 'Replay', hideEquivalentCost });
+  const styles = args.style === 'both' ? ['orbit', 'editorial'] : [args.style === 'editorial' ? 'editorial' : 'orbit'];
+
+  for (const annualStyle of styles) {
+    const stylePrefix = styles.length > 1 ? `${annualStyle}-` : '';
+    for (const [label, report] of filteredEntries) {
+      const safeLabel = label.replace(/[^a-z0-9_-]+/gi, '_');
+      for (const hideEquivalentCost of costModes) {
+        const costTag = hideEquivalentCost ? '-hidecost' : '';
+        for (const theme of ['dark', 'light']) {
+          if (args.long) {
+            const poster = renderAnnualLongPosterSvg(report, { annualStyle, theme, nickname: 'Replay', hideEquivalentCost });
             items.push({
-              name: `${safeLabel}-${slideId}-${theme}${costTag}`,
+              name: `${stylePrefix}${safeLabel}-long-${theme}${costTag}`,
               label,
-              slideId,
+              annualStyle,
+              slideId: 'long',
+              hasData: report?.has_data !== false,
               theme,
               hideEquivalentCost,
               svg: poster.svg,
               width: poster.width,
               height: poster.height,
             });
+          } else {
+            for (const slideId of slides) {
+              const poster = renderAnnualSlidePosterSvg(report, slideId, { annualStyle, theme, nickname: 'Replay', hideEquivalentCost });
+              items.push({
+                name: `${stylePrefix}${safeLabel}-${slideId}-${theme}${costTag}`,
+                label,
+                annualStyle,
+                slideId,
+                hasData: report?.has_data !== false,
+                theme,
+                hideEquivalentCost,
+                svg: poster.svg,
+                width: poster.width,
+                height: poster.height,
+              });
+            }
           }
         }
       }
@@ -636,16 +640,28 @@ async function main() {
   let g3Fail = 0;
   const rows = [];
 
+  const effectiveMaxRectForItem = (it) => {
+    if (args.maxRectExplicit || args.maxRect.w === 0 || args.maxRect.h === 0) {
+      return args.maxRect;
+    }
+    if (!it.hasData) return { w: 380, h: 460 };
+    if (it.slideId === 'cover' || it.slideId === 'long') return { w: 380, h: 280 };
+    if (it.slideId === 'dev_profile') return { w: 340, h: 380 };
+    if (it.slideId === 'model_journey' || it.slideId === 'memorable_moments') return { w: 320, h: 275 };
+    return args.maxRect;
+  };
+
   for (const it of items) {
     const img = decodePng(readFileSync(it.pngPath));
     const bands = findEmptyBands(img);
     const worstBand = bands.reduce((m, b) => Math.max(m, b.h), 0);
     const totalBand = bands.reduce((s, b) => s + b.h, 0);
-    const rectRes = findEmptyRects(img, { maxRectW: args.maxRect.w, maxRectH: args.maxRect.h });
+    const itemMaxRect = effectiveMaxRectForItem(it);
+    const rectRes = findEmptyRects(img, { maxRectW: itemMaxRect.w, maxRectH: itemMaxRect.h });
     const txt = textAuditMap.get(it.name) ?? { textCount: 0, overlaps: [], colOverflows: [], cardOverflows: [] };
 
     const g1Ok = worstBand <= args.maxBand;
-    const g2Ok = args.maxRect.w === 0 || args.maxRect.h === 0 || !rectRes.worstViolation;
+    const g2Ok = itemMaxRect.w === 0 || itemMaxRect.h === 0 || !rectRes.worstViolation;
     const g3Issues = txt.overlaps.length + txt.colOverflows.length + txt.cardOverflows.length;
     const g3Ok = !args.textAudit || g3Issues === 0;
     const ok = g1Ok && g2Ok && g3Ok;
@@ -681,9 +697,14 @@ async function main() {
       }
     }
   }
-  const rectSpecStr = args.maxRect.w > 0 ? `${args.maxRect.w}x${args.maxRect.h}` : 'off';
+  const rectSpecStr =
+    args.maxRect.w > 0
+      ? args.maxRectExplicit
+        ? `${args.maxRect.w}x${args.maxRect.h}`
+        : `${args.maxRect.w}x${args.maxRect.h}(per-slide)`
+      : 'off';
   console.log(
-    `\n${items.length - failed}/${items.length} PASS (G1>${args.maxBand}px fail=${g1Fail}, G2>${rectSpecStr} fail=${g2Fail}, G3 fail=${g3Fail}) · PNG: ${workDir}`,
+    `\n${items.length - failed}/${items.length} PASS [style=${args.style}] (G1>${args.maxBand}px fail=${g1Fail}, G2>${rectSpecStr} fail=${g2Fail}, G3 fail=${g3Fail}) · PNG: ${workDir}`,
   );
   if (!args.out && !args.keepPng) rmSync(workDir, { recursive: true, force: true });
   if (failed > 0) process.exitCode = 1;

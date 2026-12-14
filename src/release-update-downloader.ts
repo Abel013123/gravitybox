@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { sanitizeErrorMessage } from './errors.js';
 import { getActiveLocale, translate } from './i18n.js';
 import { atomicRenameWithRetry } from './platform/fs.js';
 
@@ -13,10 +14,10 @@ function appText(
 ): string {
   return translate(getActiveLocale(), key, params, { namespace: 'app', fallback });
 }
-import { sanitizeErrorMessage } from './ipc/utils.js';
 import {
   createProxyFetch,
   downloadFileWithProxy,
+  isRedirectStatus,
   type ProxyStreamDownloadOptions,
   type ProxyStreamDownloadResult,
 } from './proxy.js';
@@ -166,10 +167,6 @@ async function atomicWriteUtf8(targetPath: string, content: string, signal?: Abo
     await unlink(tmpPath).catch(() => {});
     throw error;
   }
-}
-
-function isRedirectStatus(status: number): boolean {
-  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
 async function fetchSidecarText(
@@ -481,7 +478,7 @@ export class ReleaseUpdateDownloader {
           (!this.requirePeHeader || (await hasPeHeader(targetExe)))
         ) {
           if (!isCurrent()) return;
-          await atomicWriteUtf8(targetSha, `${expectedSha}  ${ctx.setupName}\n`);
+          await atomicWriteUtf8(targetSha, `${expectedSha}  ${ctx.setupName}\n`, ctx.signal);
           await atomicWriteUtf8(
             verifiedMeta,
             JSON.stringify(
@@ -499,6 +496,7 @@ export class ReleaseUpdateDownloader {
               null,
               2,
             ),
+            ctx.signal,
           );
           if (!isCurrent()) return;
           this.status = {
@@ -514,7 +512,10 @@ export class ReleaseUpdateDownloader {
           };
           return;
         }
-      } catch {
+      } catch (err) {
+        if (ctx.signal.aborted || !isCurrent()) {
+          throw err;
+        }
         // 缓存不存在或校验未通过，继续重新下载
       }
 

@@ -40,8 +40,8 @@ import type {
 import { AnnualReportModal } from '../sheets/AnnualReportModal';
 import { InsightDetailModal } from '../sheets/InsightDetailModal';
 
-/** 1.4.0 暂隐全部年度总结用户入口，保留底层剧场与海报能力供后续版本优化后重新开启。 */
-export const ANNUAL_REPORT_ENTRY_ENABLED = false;
+/** 开启全部年度总结用户入口（洞察页顶栏按钮、季节性邀请横幅与独立年度剧场窗口）。 */
+export const ANNUAL_REPORT_ENTRY_ENABLED = true;
 
 const SEASONAL_SEEN_KEY = 'gravitybox.annualReportSeenYear';
 const SEASONAL_DISMISSED_KEY = 'gravitybox.annualReportDismissedYear';
@@ -765,6 +765,7 @@ export function InsightsPage({
     return Array.from(byId.values()).map((opt) => ({
       id: opt.id,
       label: formatAccountOptionLabel(opt, privacyMaskAccounts),
+      rawLabel: formatAccountOptionLabel(opt, false),
     }));
   }, [accountsPayload, report?.available_accounts, privacyMaskAccounts]);
 
@@ -972,7 +973,34 @@ export function InsightsPage({
       const targetYear =
         explicitYear ?? (isSeasonal ? seasonalYear : (availableYears[0] ?? new Date().getFullYear()));
       if (isTauriRuntime()) {
-        const scopeLabel = accountId !== 'all' || environmentId !== 'all' ? detailScopeLabel : undefined;
+        // T3-04: Pass an unmasked, range-free scope label to the standalone #annual window so toggling
+        // Ctrl+Shift+M inside #annual can cleanly mask and unmask account & SSH host segments.
+        const rawScopeParts: string[] = [];
+        if (accountId !== 'all') {
+          const acc = mergedAccountOptions.find((a) => a.id === accountId);
+          rawScopeParts.push(acc ? shortAccountTriggerLabel(acc.rawLabel) : accountId);
+        }
+        if (environmentId !== 'all' && environmentId !== 'ssh') {
+          if (environmentId === 'local') {
+            rawScopeParts.push(t('ssh.scope.local'));
+          } else {
+            const fallback = t('ssh.remote_fallback');
+            const rawEnv =
+              (Array.isArray(sshEnvironments) ? sshEnvironments : []).find((env) => {
+                const norm = normalizeSshEnvironment(env, fallback, { masked: false, locale });
+                return norm.id === environmentId;
+              }) ??
+              (Array.isArray(report?.available_environments) ? report.available_environments : []).find((env) => {
+                const norm = normalizeSshEnvironment(env, fallback, { masked: false, locale });
+                return norm.id === environmentId;
+              });
+            const rawHostLabel = rawEnv
+              ? normalizeSshEnvironment(rawEnv, fallback, { masked: false, locale }).hostLabel
+              : displaySshHostLabel(environmentId, environmentId, false, locale, fallback);
+            rawScopeParts.push(rawHostLabel);
+          }
+        }
+        const scopeLabel = rawScopeParts.length > 0 ? rawScopeParts.join(' · ') : undefined;
         void openAnnualReportWindow({
           year: targetYear,
           availableYears,
@@ -996,7 +1024,20 @@ export function InsightsPage({
       setAnnualInitialYear(targetYear);
       setAnnualOpen(true);
     },
-    [markSeasonalSeen, isSeasonal, seasonalYear, availableYears, accountId, environmentId, detailScopeLabel, isDark],
+    [
+      markSeasonalSeen,
+      isSeasonal,
+      seasonalYear,
+      availableYears,
+      accountId,
+      environmentId,
+      mergedAccountOptions,
+      sshEnvironments,
+      report?.available_environments,
+      locale,
+      t,
+      isDark,
+    ],
   );
 
   const renderCard = (card: InsightCardPayload, weight: 'hero' | 'wide' | 'standard') => {

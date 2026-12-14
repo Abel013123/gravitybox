@@ -237,8 +237,8 @@ export function buildTauriMockInitScript({ version = '1.4.0', initialLanguage = 
       dictionarySync: {
         autoSyncEnabled: false,
         active: false,
-        builtinAntigravityVersion: '2.38.0',
-        latestAntigravityVersion: '2.38.0',
+        builtinAntigravityVersion: '2.40.0',
+        latestAntigravityVersion: '2.40.0',
         entryCount: 1420,
         lastCheckAt: nowSec - 1800,
         lastCheckSuccess: true,
@@ -776,7 +776,7 @@ export function buildTauriMockInitScript({ version = '1.4.0', initialLanguage = 
             ok: true,
             status: {
               mode: 'connected',
-              appVersion: '2.38.0',
+              appVersion: '2.40.0',
               locale: state.uiConfig.appLanguage === 'en' ? 'en' : 'zh-Hans',
               configuredLanguage: state.uiConfig.appLanguage || 'system',
               translationEnabled: true,
@@ -1520,10 +1520,23 @@ export function buildTauriMockInitScript({ version = '1.4.0', initialLanguage = 
     const listeners = new Map();
 
     window.__GB_SMOKE_STATE__ = state;
+    window.__GB_SMOKE_EMIT__ = (eventName, payload) => {
+      const map = listeners.get(eventName);
+      if (!map) return 0;
+      let fired = 0;
+      for (const [, handlerId] of map.entries()) {
+        const entry = callbacks.get(handlerId);
+        if (entry && typeof entry.callback === 'function') {
+          entry.callback({ event: eventName, id: handlerId, payload });
+          fired += 1;
+        }
+      }
+      return fired;
+    };
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
       unregisterListener(event, eventId) {
-        const set = listeners.get(event);
-        if (set) set.delete(eventId);
+        const map = listeners.get(event);
+        if (map) map.delete(eventId);
       },
     };
     window.__TAURI_INTERNALS__ = {
@@ -1543,8 +1556,8 @@ export function buildTauriMockInitScript({ version = '1.4.0', initialLanguage = 
         switch (cmd) {
           case 'plugin:event|listen': {
             const id = nextCbId++;
-            if (!listeners.has(args.event)) listeners.set(args.event, new Set());
-            listeners.get(args.event).add(id);
+            if (!listeners.has(args.event)) listeners.set(args.event, new Map());
+            listeners.get(args.event).set(id, args.handler);
             return id;
           }
           case 'plugin:event|unlisten':
@@ -1572,7 +1585,7 @@ export function buildTauriMockInitScript({ version = '1.4.0', initialLanguage = 
                 installDir: 'C:\\\\Users\\\\demo\\\\AppData\\\\Local\\\\Programs\\\\Antigravity',
                 exePath: 'C:\\\\Users\\\\demo\\\\AppData\\\\Local\\\\Programs\\\\Antigravity\\\\Antigravity.exe',
                 installed: true,
-                version: '2.38.0',
+                version: '2.40.0',
                 running: true,
                 debugPortReady: true,
               },
@@ -2575,47 +2588,46 @@ async function runSmoke({ screenshotDir = null } = {}) {
       await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
       await waitUntil(async () => main.evaluate(`!document.getElementById('gb-insight-detail-title')`), 5000, 'session_depth detail closed');
 
-      // Verify 1.4.0 hides all annual report entries on InsightsPage, then test standalone #annual gallery directly
-      const annualEntryCounts = await main.evaluate(`({
-        btn: document.querySelectorAll('[data-testid="insights-annual-report-btn"]').length,
-        card: document.querySelectorAll('[data-testid="insights-year-end-card"]').length,
-      })`);
-      assert.deepEqual(annualEntryCounts, { btn: 0, card: 0 }, '1.4.0 洞察页不应渲染任何年度回顾入口按钮或季节横幅卡片');
-
-      const { cdp: annualCdp, errors: annualErrors, targetId: annualTargetId } = await openMockedPage({
-        hash: '?year=2026&years=2026,2025&accountId=all&environmentId=all#annual',
-        width: 540,
-        height: 780,
-        initialTheme: 'light',
-        initialLanguage: 'zh-Hans',
-      });
-      await waitUntil(async () => annualCdp.evaluate(`Boolean(document.querySelector('[data-testid="annual-report-modal"]')) && Boolean(document.querySelector('[data-testid="annual-next-btn"]')) && Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg')) && document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-slide-index') === '0'`), 5000, 'annual standalone window opened slide 0');
-      const noRedundantChrome = await annualCdp.evaluate(`!document.body.innerText.includes('← 上一页') && !document.body.innerText.includes('下一页 →') && !document.querySelector('[data-testid="annual-slide-counter"]') && !document.querySelector('[data-testid="annual-finale-bar"]')`);
+      // Open annual report theater modal, check 01 / 08 -> 02 / 08, style popover + layered Esc
+      const hadYearEndBannerBefore = await main.evaluate(`Boolean(document.querySelector('[data-testid="insights-year-end-card"]'))`);
+      const openedAnnual = await main.evaluate(`(() => {
+        const btn = document.querySelector('[data-testid="insights-annual-report-btn"]');
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      assert.equal(openedAnnual, true, '洞察页未找到年度回顾入口按钮');
+      await waitUntil(async () => main.evaluate(`Boolean(document.getElementById('gb-annual-report-title')) && document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-slide-index') === '0'`), 5000, 'annual report modal opened slide 0');
+      const noRedundantChrome = await main.evaluate(`!document.body.innerText.includes('← 上一页') && !document.body.innerText.includes('下一页 →') && !document.querySelector('[data-testid="annual-slide-counter"]') && !document.querySelector('[data-testid="annual-finale-bar"]')`);
       assert.equal(noRedundantChrome, true, '年度回顾精简顶栏不应包含文字箭头、页码计数器或遮挡底栏的末页悬浮条');
-      await annualCdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
-      await waitUntil(async () => annualCdp.evaluate(`document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-slide-index') === '1'`), 5000, 'annual report stepped to slide 1');
-      // Open Edit popover (Theme + Language + Hide Cost Switch + Apply Nickname, pure 3:4 stage + 7th long-scroll slide) & layered Esc
-      await annualCdp.evaluate(`document.querySelector('[data-testid="annual-style-btn"]')?.click()`);
-      await waitUntil(async () => annualCdp.evaluate(`Boolean(document.querySelector('[data-testid="annual-style-popover"]'))`), 5000, 'annual style popover opened');
-      const hasV60Controls = await annualCdp.evaluate(`!document.querySelector('[data-testid="annual-aspect-3-4"]') && !document.querySelector('[data-testid="annual-poster-aspect-segment"]') && Boolean(document.querySelector('[data-testid="annual-hide-cost-switch"]')) && Boolean(document.querySelector('[data-testid="annual-nickname-apply"]')) && document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-poster-aspect') === '3:4'`);
-      assert.equal(hasV60Controls, true, '6.0 编辑弹窗应锁定 3:4 画幅，并保留隐藏等效金额开关与署名应用按钮');
-      await annualCdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-      await waitUntil(async () => annualCdp.evaluate(`!document.querySelector('[data-testid="annual-style-popover"]') && Boolean(document.querySelector('[data-testid="annual-report-modal"]'))`), 5000, 'layered Escape closed popover only');
+      await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+      await waitUntil(async () => main.evaluate(`document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-slide-index') === '1'`), 5000, 'annual report stepped to slide 1');
+      // Open Edit popover (Theme + Language + Apply Nickname, pure 3:4 stage + 7th long-scroll slide) & layered Esc
+      await main.evaluate(`document.querySelector('[data-testid="annual-style-btn"]')?.click()`);
+      await waitUntil(async () => main.evaluate(`Boolean(document.querySelector('[data-testid="annual-style-popover"]'))`), 5000, 'annual style popover opened');
+      const hasV60Controls = await main.evaluate(`!document.querySelector('[data-testid="annual-aspect-3-4"]') && !document.querySelector('[data-testid="annual-poster-aspect-segment"]') && !document.querySelector('[data-testid="annual-hide-cost-switch"]') && Boolean(document.querySelector('[data-testid="annual-nickname-apply"]')) && document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-poster-aspect') === '3:4'`);
+      assert.equal(hasV60Controls, true, '编辑弹窗应锁定 3:4 画幅，移除隐藏等效金额开关并保留署名应用按钮');
+      await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await waitUntil(async () => main.evaluate(`!document.querySelector('[data-testid="annual-style-popover"]') && Boolean(document.getElementById('gb-annual-report-title'))`), 5000, 'layered Escape closed popover only');
       // Step directly to 7th page (Annual Long Scroll) via key '7'
-      await annualCdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '7', bubbles: true }))`);
-      await waitUntil(async () => annualCdp.evaluate(`document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-slide-index') === '6'`), 5000, 'annual report stepped to 7th slide (annual_long)');
-      // Verify unified Share menu (Copy Image / Save Current PNG / Batch Save All 6 PNGs / Full Scroll PNG / Full Report PDF / Copy Share Caption)
-      await annualCdp.evaluate(`document.querySelector('[data-testid="annual-export-btn"]')?.click()`);
-      await waitUntil(async () => annualCdp.evaluate(`document.querySelectorAll('[role="menuitem"]').length === 6 && Boolean(document.querySelector('[data-testid="annual-export-all-pngs"]')) && Boolean(document.querySelector('[data-testid="annual-copy-image-item"]'))`), 5000, 'annual share menu has 6 items including batch export all 6 PNGs and copy image');
-      await annualCdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-      await assertViewHealthy(annualCdp, '年度回顾纵向画廊', annualErrors);
-      try { annualCdp.close(); } catch {}
-      await browserCdp.send('Target.closeTarget', { targetId: annualTargetId }).catch(() => {});
+      await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '7', bubbles: true }))`);
+      await waitUntil(async () => main.evaluate(`document.querySelector('[data-testid="annual-poster-stage"]')?.getAttribute('data-slide-index') === '6'`), 5000, 'annual report stepped to 7th slide (annual_long)');
+      // Verify unified Share menu (Current Page: Copy / Save Image; Full Replay: Save All 6 / Save Full Scroll / Export PDF)
+      await main.evaluate(`document.querySelector('[data-testid="annual-export-btn"]')?.click()`);
+      await waitUntil(async () => main.evaluate(`document.querySelectorAll('[role="menuitem"]').length === 5 && Boolean(document.querySelector('[data-testid="annual-export-all-pngs"]')) && Boolean(document.querySelector('[data-testid="annual-copy-image-item"]')) && !document.querySelector('[data-testid="annual-copy-share-caption"]')`), 5000, 'annual share menu has 5 grouped items without share caption');
+      await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await assertViewHealthy(main, '年度回顾纵向画廊', mainErrors);
+      await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await waitUntil(async () => main.evaluate(`!document.getElementById('gb-annual-report-title')`), 5000, 'annual report modal closed');
+      if (hadYearEndBannerBefore) {
+        const stillVisibleAfterOpen = await main.evaluate(`Boolean(document.querySelector('[data-testid="insights-year-end-card"]'))`);
+        assert.equal(stillVisibleAfterOpen, true, '打开年度回顾不应静默隐藏顶部年度回顾横幅卡片（仅显式关闭按钮才隐藏）');
+      }
     });
 
     await runCheck('主窗口-设置页、词典热同步交互与中英实时切换', async () => {
       await main.evaluate(`document.querySelectorAll('.gb-nav-item')[4]?.click()`);
-      await waitUntil(async () => main.evaluate(`document.body.innerText.includes('刷新与同步') && document.body.innerText.includes('2.38.0')`), 8000, 'settings loaded');
+      await waitUntil(async () => main.evaluate(`document.body.innerText.includes('刷新与同步') && document.body.innerText.includes('2.40.0')`), 8000, 'settings loaded');
       await assertViewHealthy(main, '设置页-中文', mainErrors);
       await captureShot(main, screenshotDir, '07-settings-zh.png');
 
@@ -2717,7 +2729,7 @@ async function runSmoke({ screenshotDir = null } = {}) {
 
     await runCheck('主窗口-关于页与受控更新检查', async () => {
       await main.evaluate(`document.querySelectorAll('.gb-nav-item')[5]?.click()`);
-      await waitUntil(async () => main.evaluate(`document.body.innerText.includes('v${version}') && document.body.innerText.includes('Antigravity 2.38.0')`), 8000, 'about loaded');
+      await waitUntil(async () => main.evaluate(`document.body.innerText.includes('v${version}') && document.body.innerText.includes('Antigravity 2.40.0')`), 8000, 'about loaded');
       await main.evaluate(`(() => {
         const btn = Array.from(document.querySelectorAll('button')).find(b => /检查更新|Check for Updates/i.test(b.textContent || ''));
         btn?.click();
@@ -2937,22 +2949,11 @@ async function runSmoke({ screenshotDir = null } = {}) {
       await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
       await waitUntil(async () => main.evaluate(`!document.getElementById('gb-insight-detail-title')`), 5000, 'detail modal closed 880x580');
 
-      const darkAnnualEntryCounts = await main.evaluate(`({
-        btn: document.querySelectorAll('[data-testid="insights-annual-report-btn"]').length,
-        card: document.querySelectorAll('[data-testid="insights-year-end-card"]').length,
-      })`);
-      assert.deepEqual(darkAnnualEntryCounts, { btn: 0, card: 0 }, '880x580 深色洞察页不应渲染年度回顾入口');
-      const { cdp: annualDarkCdp, targetId: annualDarkTargetId } = await openMockedPage({
-        hash: '?year=2026&years=2026,2025&accountId=all&environmentId=all#annual',
-        width: 440,
-        height: 640,
-        initialTheme: 'dark',
-        initialLanguage: 'zh-Hans',
-      });
-      await waitUntil(async () => annualDarkCdp.evaluate(`Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg')) && Boolean(document.querySelector('[data-testid="annual-next-btn"]')) && Boolean(document.querySelector('[data-testid="annual-close-btn"]'))`), 5000, 'annual vertical gallery dark');
+      await main.evaluate(`document.querySelector('[data-testid="insights-annual-report-btn"]')?.click()`);
+      await waitUntil(async () => main.evaluate(`Boolean(document.querySelector('[data-testid="annual-poster-stage"]')) && Boolean(document.querySelector('[data-testid="annual-close-btn"]'))`), 5000, 'annual vertical gallery 880x580');
       await new Promise((r) => setTimeout(r, 260));
-      const annualFit = await annualDarkCdp.evaluate(`(() => {
-        const panel = document.querySelector('[data-testid="annual-report-modal"]');
+      const annualFit = await main.evaluate(`(() => {
+        const panel = document.querySelector('.gb-modal-panel');
         const closeBtn = document.querySelector('[data-testid="annual-close-btn"]');
         const stage = document.querySelector('[data-testid="annual-poster-stage"]');
         if (!panel || !closeBtn || !stage) return { ok: false, reason: 'missing' };
@@ -2973,10 +2974,71 @@ async function runSmoke({ screenshotDir = null } = {}) {
           winH: window.innerHeight,
         };
       })()`);
-      assert.equal(annualFit.ok, true, `深色独立年度回顾纵向画廊被裁切或未呈纵向展开: ${JSON.stringify(annualFit)}`);
-      await captureShot(annualDarkCdp, screenshotDir, '10b-annual-dark-880x580.png');
-      try { annualDarkCdp.close(); } catch {}
-      await browserCdp.send('Target.closeTarget', { targetId: annualDarkTargetId }).catch(() => {});
+      assert.equal(annualFit.ok, true, `880x580 下年度回顾纵向画廊被裁切或未呈纵向展开: ${JSON.stringify(annualFit)}`);
+      await captureShot(main, screenshotDir, '10b-annual-dark-880x580.png');
+      await main.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await waitUntil(async () => main.evaluate(`!document.getElementById('gb-annual-report-title')`), 5000, 'annual theater closed 880x580');
+
+      // R-01 + R-12 + T3-03 + T3-04: Standalone #annual window regression test (theme switch, refocus, same-year switch, real mask/unmask)
+      const { cdp: annualStandalone, errors: annualStandaloneErrors, targetId: annualStandaloneTargetId } = await openMockedPage({
+        hash: '?year=2026&years=2026,2025&accountId=acc-1&environmentId=ssh:dev-box.example.test&scope=Alice%20Demo%20%C2%B7%20dev-box.example.test#annual',
+        width: 440,
+        height: 640,
+        initialTheme: 'dark',
+        initialLanguage: 'zh-Hans',
+      });
+      await waitUntil(
+        async () => annualStandalone.evaluate(`Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg')) && Boolean(document.querySelector('[data-testid="annual-close-btn"]')) && document.body.innerText.includes('Alice Demo') && document.body.innerText.includes('dev-box.example.test')`),
+        8000,
+        'standalone #annual initial render with visible unmasked scopeLabel'
+      );
+      // 1) Toggle theme dark -> light via ui-config-changed (previously wiped reportReadyKey -> permanent blank stage)
+      const firedTheme = await annualStandalone.evaluate(`window.__GB_SMOKE_EMIT__('ui-config-changed', { themeMode: 'light' })`);
+      assert.ok(firedTheme >= 1, 'standalone #annual 应注册 ui-config-changed 监听器');
+      await waitUntil(
+        async () => annualStandalone.evaluate(`document.documentElement.dataset.theme === 'light' && Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg'))`),
+        5000,
+        'standalone #annual stays rendered after theme toggle'
+      );
+      // 2) Refocus with fresh availableYears array reference via gb:annual-report-params
+      const firedRefocus = await annualStandalone.evaluate(`window.__GB_SMOKE_EMIT__('gb:annual-report-params', { year: 2026, availableYears: [2026, 2025], accountId: 'acc-1', environmentId: 'ssh:dev-box.example.test', scopeLabel: 'Alice Demo · dev-box.example.test' })`);
+      assert.ok(firedRefocus >= 1, 'standalone #annual 应注册 gb:annual-report-params 监听器');
+      await new Promise((r) => setTimeout(r, 200));
+      const stillHasSvgAfterRefocus = await annualStandalone.evaluate(`Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg'))`);
+      assert.equal(stillHasSvgAfterRefocus, true, 'R-01: 独立 #annual 窗口二次聚焦后不得白屏卡死');
+      // 3) T3-03: User selects 2025 inside #annual, then main window refocuses with year: 2025 -> must stay rendered
+      await annualStandalone.evaluate(`(() => {
+        const sel = document.querySelector('select');
+        if (!sel) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(sel, '2025');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitUntil(
+        async () => annualStandalone.evaluate(`document.querySelector('select')?.value === '2025' && Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg'))`),
+        5000,
+        'standalone #annual switched to 2025'
+      );
+      await annualStandalone.evaluate(`window.__GB_SMOKE_EMIT__('gb:annual-report-params', { year: 2025, availableYears: [2026, 2025], accountId: 'acc-1', environmentId: 'ssh:dev-box.example.test', scopeLabel: 'Alice Demo · dev-box.example.test' })`);
+      await new Promise((r) => setTimeout(r, 200));
+      const stillHasSvgAfterSameYear = await annualStandalone.evaluate(`Boolean(document.querySelector('[data-testid="annual-poster-stage"] svg'))`);
+      assert.equal(stillHasSvgAfterSameYear, true, 'T3-03: 独立 #annual 窗口切至 2025 后收到同年份聚焦事件不得白屏');
+      // 4) T3-04: Privacy mask toggle masks AND cleanly unmasks SSH host & nickname segments in standalone scopeLabel
+      await annualStandalone.evaluate(`window.__GB_SMOKE_EMIT__('ui-privacy-mask-session', { masked: true })`);
+      await waitUntil(
+        async () => annualStandalone.evaluate(`!document.body.innerText.includes('dev-box.example.test') && !document.body.innerText.includes('Alice Demo')`),
+        4000,
+        'standalone #annual privacy masks host and nickname'
+      );
+      await annualStandalone.evaluate(`window.__GB_SMOKE_EMIT__('ui-privacy-mask-session', { masked: false })`);
+      await waitUntil(
+        async () => annualStandalone.evaluate(`document.body.innerText.includes('dev-box.example.test') && document.body.innerText.includes('Alice Demo')`),
+        4000,
+        'standalone #annual privacy unmasks host and nickname'
+      );
+      assert.deepEqual(annualStandaloneErrors, [], `独立 #annual 窗口运行出现前端错误: ${annualStandaloneErrors.join('; ')}`);
+      try { annualStandalone.close(); } catch {}
+      await browserCdp.send('Target.closeTarget', { targetId: annualStandaloneTargetId }).catch(() => {});
 
       // Open English 880x580 UsageCustomRangePopover and verify zero left/right clipping & single-row header
       const { cdp: mainEn, errors: mainEnErrors } = await openMockedPage({ hash: '#main', width: 880, height: 580, initialTheme: 'light', initialLanguage: 'en' });
