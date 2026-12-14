@@ -446,7 +446,13 @@ test('P1-08: SSH 上游补齐旧记录时间戳后，force 同步从待回补偏
 // P1-10 & P1-11 & P1-12: Windows 轮询世代、三端 config.json.lock、macOS 更新源白名单
 // ---------------------------------------------------------------------------
 test('P1-10/11/12: 轮询单飞世代、三端 config.json.lock 跨进程锁与 macOS 更新白名单契约', async () => {
-  const appCtx = await readFile(join(repoRoot, 'windows/app/src/context/AppContext.tsx'), 'utf8');
+  const appCtx = (
+    await Promise.all([
+      readFile(join(repoRoot, 'windows/app/src/context/AppContext.tsx'), 'utf8'),
+      readFile(join(repoRoot, 'windows/app/src/context/useBackendQueries.ts'), 'utf8'),
+      readFile(join(repoRoot, 'windows/app/src/context/useAppLifecycle.ts'), 'utf8'),
+    ])
+  ).join('\n');
   assert.match(appCtx, /statusReqSeqRef/);
   assert.match(appCtx, /dashboardReqSeqRef/);
   assert.match(appCtx, /accountsReqSeqRef/);
@@ -463,7 +469,13 @@ test('P1-10/11/12: 轮询单飞世代、三端 config.json.lock 跨进程锁与 
   assert.match(swiftCfg, /config\.json\.lock/);
   assert.match(rustCfg, /config\.json\.lock/);
 
-  const macUpd = await readFile(join(repoRoot, 'native/AppUpdateManager.swift'), 'utf8');
+  const macUpd = (
+    await Promise.all([
+      readFile(join(repoRoot, 'native/AppUpdateManager.swift'), 'utf8'),
+      readFile(join(repoRoot, 'native/Updater/AppUpdateManagerOps1.swift'), 'utf8'),
+      readFile(join(repoRoot, 'native/Updater/AppUpdateManagerOps2.swift'), 'utf8'),
+    ])
+  ).join('\n');
   assert.match(macUpd, /isAllowedInitialReleaseAssetURL/);
   assert.match(macUpd, /isAllowedUpdateDownloadURL/);
   assert.match(macUpd, /isAllowedApiURL/);

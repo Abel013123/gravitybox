@@ -1783,7 +1783,11 @@ test('D03: dual-platform client scope binding contract (A success -> B pending -
   const swiftAnnual = readFileSync(join(root, 'native/AnnualReportSheet.swift'), 'utf8');
   const winAnnual = readFileSync(join(root, 'windows/app/src/sheets/AnnualReportModal.tsx'), 'utf8');
   const swiftDetail = readFileSync(join(root, 'native/InsightDetailSheet.swift'), 'utf8');
-  const winDetail = readFileSync(join(root, 'windows/app/src/sheets/InsightDetailModal.tsx'), 'utf8');
+  const winDetail = [
+    readFileSync(join(root, 'windows/app/src/sheets/InsightDetailModal.tsx'), 'utf8'),
+    readFileSync(join(root, 'windows/app/src/sheets/insight-detail/card-charts-primary.tsx'), 'utf8'),
+    readFileSync(join(root, 'windows/app/src/sheets/insight-detail/card-charts-secondary.tsx'), 'utf8'),
+  ].join('\n');
   assert.match(swiftInsights, /struct CommittedInsightsScope/);
   assert.match(swiftInsights, /let scope = committedScope/);
   assert.match(winInsights, /const \[committedReport, setCommittedReport\]/);
@@ -2274,7 +2278,11 @@ test('E11: computeEventCacheMetrics scales cache_read_saved_usd and cache_write_
 
 test('E12: macOS InsightDetailSheet model_mix evolution slices suffix(16), respects has_other_trend_series, and avoids <100% inflation', () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
-  const swiftSrc = readFileSync(join(root, 'native/InsightDetailSheet.swift'), 'utf8');
+  const swiftSrc = [
+    readFileSync(join(root, 'native/InsightDetailSheet.swift'), 'utf8'),
+    readFileSync(join(root, 'native/Sheets/InsightDetail/InsightDetailControllerOps2.swift'), 'utf8'),
+    readFileSync(join(root, 'native/Sheets/InsightDetail/InsightDetailChartDraw1.swift'), 'utf8'),
+  ].join('\n');
   assert.match(swiftSrc, /\.suffix\(16\)/);
   assert.match(swiftSrc, /has_other_trend_series/);
   assert.match(swiftSrc, /max\(100\.0,\s*tot\)/);

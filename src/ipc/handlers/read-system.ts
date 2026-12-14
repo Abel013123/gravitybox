@@ -1,20 +1,34 @@
+import { createHash } from 'node:crypto';
 import { applicationChannel, detectInstalledChannels } from '../../application-target.js';
 import { cleanAndLocalizeRefreshError, getGoogleClientId, getGoogleClientSecret } from '../../accounts.js';
 import { bt } from '../../i18n.js';
-import { coverageMetricSnapshot } from '../../coverage.js';
 import {
   fuseAccountQuotaAcrossEnvironments,
   mergeLiveQuotaWithSaved,
   normalizeSubscriptionTier,
 } from '../../ipc-projections.js';
 import { proxyUrlHasCredentials, redactProxyUrl, resolveEffectiveProxy } from '../../proxy.js';
-import { checkLatestGitHubRelease } from '../../release-update-checker.js';
-import { defaultReleaseUpdateDownloader } from '../../release-update-downloader.js';
 import type { AvailableEnvironmentUsageOption } from '../../usage-types.js';
-import { buildDashboardAggregate, resolveUnsavedLiveSubscriptionTier } from '../dashboard-aggregate.js';
 import { sanitizeErrorMessage } from '../utils.js';
 import type { IpcHandlerContext, IpcReplyFn } from '../context.js';
 import { optString, optTrimmedString, type IpcCommandPayload } from '../protocol.js';
+
+let releaseUpdateDownloaderMod: Promise<typeof import('../../release-update-downloader.js')> | null = null;
+function loadReleaseUpdateDownloader(): Promise<typeof import('../../release-update-downloader.js')> {
+  if (!releaseUpdateDownloaderMod) {
+    releaseUpdateDownloaderMod = import('../../release-update-downloader.js').catch(err => {
+      releaseUpdateDownloaderMod = null;
+      throw err;
+    });
+  }
+  return releaseUpdateDownloaderMod;
+}
+
+export async function cancelReleaseUpdateDownloadIfLoaded(): Promise<void> {
+  if (!releaseUpdateDownloaderMod) return;
+  const mod = await releaseUpdateDownloaderMod.catch(() => null);
+  mod?.defaultReleaseUpdateDownloader.cancelDownload();
+}
 
 export function tryHandleSyncSystemCommand(
   command: string,
@@ -131,6 +145,7 @@ export async function handleSystemReadCommand(
             });
             const q = ctx.accountsManager.getAccountQuotaOverview({ quota: fused.quota ?? liveLs.quota }, { nowMs: statusNowMs });
             activeFiveHourQuota = q.fiveHourRemaining;
+            const { resolveUnsavedLiveSubscriptionTier } = await import('../dashboard-aggregate.js');
             activeSubscriptionTier = resolveUnsavedLiveSubscriptionTier(liveLs, q);
             ctx.setCachedLocalAccountSnapshot({
               email: liveLs.email,
@@ -185,48 +200,84 @@ export async function handleSystemReadCommand(
       parsed.environmentsSince,
       parsed.environmentsInstanceIdSince
     );
-    if (parsed.includeTasks !== false && parsed.tasksSince !== revision) ctx.ipcMetrics.taskPayloadReplies++;
+    const includeAccounts = parsed.includeAccounts !== false;
+    const includeTasks = parsed.includeTasks !== false && parsed.tasksSince !== revision;
+    const runningTasks = all.filter(t => t.state === 'running').length;
+    const fullStatusPayload = {
+      ...snap,
+      ...(omitEnvironments
+        ? {}
+        : {
+            remoteSessions: envSnapshot.remoteSessions,
+            environments: envSnapshot.environments,
+          }),
+      environmentsRevision: envSnapshot.environmentsRevision,
+      environmentsInstanceId: ctx.environmentRegistry.instanceId,
+      remoteSyncRevision: envSnapshot.remoteSyncRevision,
+      focusedEnvironmentId: envSnapshot.focusedEnvironmentId,
+      oauthClientConfigured: Boolean(getGoogleClientId() && getGoogleClientSecret()),
+      applicationChannel: ctx.channel,
+      applicationLabel: ctx.target.label,
+      accountSwitchSupported: ctx.target.supportsAccountSwitch,
+      bothApplicationsInstalled: installState.bothInstalled,
+      availableChannels: installState.channels,
+      pricingRevision: ctx.usageManager.getPricingRevision(),
+      ...(includeAccounts
+        ? { activeAccountEmail, activeFiveHourQuota, activeSubscriptionTier, liveAccountEmail, accountsRevision }
+        : {}),
+    };
+    const { updatedAt: _u, rssMB: _r, environments: _envs, remoteSessions: _remotes, ...meaningfulForEtag } = fullStatusPayload;
+    const statusEtag = createHash('sha1')
+      .update(
+        JSON.stringify({
+          includeAccounts,
+          taskRevision: revision,
+          runningTasks,
+          ...meaningfulForEtag,
+        })
+      )
+      .digest('hex')
+      .slice(0, 16);
+    const requestedEtag = optTrimmedString(parsed.statusEtagSince);
+    if (requestedEtag && requestedEtag === statusEtag && !includeTasks) {
+      reply({
+        ok: true,
+        notModified: true,
+        statusEtag,
+        ipc: { ...ctx.ipcMetrics },
+        taskRevision: revision,
+        runningTasks,
+      });
+      return true;
+    }
+    if (includeTasks) ctx.ipcMetrics.taskPayloadReplies++;
     reply({
       ok: true,
-      status: {
-        ...snap,
-        ...(omitEnvironments
-          ? {}
-          : {
-              remoteSessions: envSnapshot.remoteSessions,
-              environments: envSnapshot.environments,
-            }),
-        environmentsRevision: envSnapshot.environmentsRevision,
-        environmentsInstanceId: ctx.environmentRegistry.instanceId,
-        remoteSyncRevision: envSnapshot.remoteSyncRevision,
-        focusedEnvironmentId: envSnapshot.focusedEnvironmentId,
-        oauthClientConfigured: Boolean(getGoogleClientId() && getGoogleClientSecret()),
-        applicationChannel: ctx.channel,
-        applicationLabel: ctx.target.label,
-        accountSwitchSupported: ctx.target.supportsAccountSwitch,
-        bothApplicationsInstalled: installState.bothInstalled,
-        availableChannels: installState.channels,
-        pricingRevision: ctx.usageManager.getPricingRevision(),
-        ...(parsed.includeAccounts === false
-          ? {}
-          : { activeAccountEmail, activeFiveHourQuota, activeSubscriptionTier, liveAccountEmail, accountsRevision }),
-      },
+      statusEtag,
+      status: fullStatusPayload,
       ipc: { ...ctx.ipcMetrics },
       taskRevision: revision,
-      runningTasks: all.filter(t => t.state === 'running').length,
-      ...(parsed.includeTasks === false || parsed.tasksSince === revision ? {} : { tasks: all }),
+      runningTasks,
+      ...(includeTasks ? { tasks: all } : {}),
     });
     return true;
   }
 
   if (command === 'dashboard_summary') {
     const targetEnvironmentId = optTrimmedString(parsed.environmentId);
+    if (ctx.controller.snapshot().translationEnabled === true && !ctx.store.isLoaded) {
+      await ctx.ensureDictionaryReady().catch(() => {});
+    }
     const counts = ctx.store.layerCounts;
     const dictTotal = (counts?.builtin ?? 0) + (counts?.incremental ?? 0) + (counts?.personal ?? 0);
     const livePromise = ctx.probeLiveCached({ identityOnly: parsed.skipLiveQuotaProbe === true }).catch(() => null);
     const pricingSyncPromise = Promise.all([
       ctx.syncActiveOfficialModelsToUsageManager(),
       ctx.syncActiveAccountToUsageManager().catch(() => {}),
+    ]);
+    const [{ buildDashboardAggregate }, { coverageMetricSnapshot }] = await Promise.all([
+      import('../dashboard-aggregate.js'),
+      import('../../coverage.js'),
     ]);
     const [report, aggregate] = await Promise.all([
       ctx.controller.coverageReport(),
@@ -299,12 +350,14 @@ export async function handleSystemReadCommand(
   }
 
   if (command === 'release_update_check') {
+    const { checkLatestGitHubRelease } = await import('../../release-update-checker.js');
     const result = await checkLatestGitHubRelease();
     reply(result);
     return true;
   }
 
   if (command === 'release_update_download_start') {
+    const { defaultReleaseUpdateDownloader } = await loadReleaseUpdateDownloader();
     const result = defaultReleaseUpdateDownloader.startDownload({
       version: optString(parsed.version) ?? '',
       tagName: optString(parsed.tagName) ?? null,
@@ -317,11 +370,13 @@ export async function handleSystemReadCommand(
   }
 
   if (command === 'release_update_download_status') {
+    const { defaultReleaseUpdateDownloader } = await loadReleaseUpdateDownloader();
     reply({ ok: true, state: defaultReleaseUpdateDownloader.getStatus() });
     return true;
   }
 
   if (command === 'release_update_download_cancel') {
+    const { defaultReleaseUpdateDownloader } = await loadReleaseUpdateDownloader();
     reply(defaultReleaseUpdateDownloader.cancelDownload());
     return true;
   }
@@ -342,12 +397,14 @@ export async function handleSystemReadCommand(
   }
 
   if (command === 'maintenance_scan') {
-    reply(await ctx.cacheMaintenance.scan({ retentionDays: parsed.retentionDays }));
+    const cacheMaintenance = await ctx.getCacheMaintenance();
+    reply(await cacheMaintenance.scan({ retentionDays: parsed.retentionDays }));
     return true;
   }
 
   if (command === 'maintenance_history') {
-    reply({ ok: true, snapshots: await ctx.cacheMaintenance.history() });
+    const cacheMaintenance = await ctx.getCacheMaintenance();
+    reply({ ok: true, snapshots: await cacheMaintenance.history() });
     return true;
   }
 

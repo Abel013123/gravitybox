@@ -1345,13 +1345,15 @@ test('v1.2.2 Windows 细节修复回归: EXDEV rmSync 重试参数、detachedOnl
   assert.equal(macRmCalls[0].opts.retryDelay, undefined);
 
   // 2. 前端 closeAntigravitySafely 透传 detachedOnly，并补全 user_cancelled 与 uipi_access_denied 分支
-  const [appCtxText, accountsPageText, maintModalText] = await Promise.all([
+  const [appCtxText, actionsHookText, accountsPageText, maintModalText] = await Promise.all([
     readFile(new URL('../windows/app/src/context/AppContext.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../windows/app/src/context/useAccountAndSystemActions.ts', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src/pages/AccountsPage.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src/sheets/MaintenanceModal.tsx', import.meta.url), 'utf8'),
   ]);
-  assert.match(appCtxText, /preConfirmedBackgroundExit\s*=\s*false/, 'AppContext closeAntigravitySafely 必须支持 preConfirmedBackgroundExit');
-  assert.match(appCtxText, /closeAntigravitySafely\(18_000,\s*'switch',\s*detachedOnly\)/, 'AppContext 切号必须透传 detachedOnly');
+  const appCtxAll = appCtxText + '\n' + actionsHookText;
+  assert.match(appCtxAll, /preConfirmedBackgroundExit\s*=\s*false/, 'AppContext closeAntigravitySafely 必须支持 preConfirmedBackgroundExit');
+  assert.match(appCtxAll, /closeAntigravitySafely\(18_000,\s*'switch',\s*detachedOnly\)/, 'AppContext 切号必须透传 detachedOnly');
   assert.match(accountsPageText, /closeAntigravitySafely\(18_000,\s*'switch',\s*detachedOnly\)/, 'AccountsPage 撤销必须透传 detachedOnly');
   assert.match(accountsPageText, /outcome\.reason\s*===\s*'user_cancelled'/, 'AccountsPage 撤销必须处理 user_cancelled');
   assert.match(accountsPageText, /outcome\.reason\s*===\s*'uipi_access_denied'/, 'AccountsPage 撤销必须处理 uipi_access_denied');
@@ -1360,7 +1362,10 @@ test('v1.2.2 Windows 细节修复回归: EXDEV rmSync 重试参数、detachedOnl
   assert.equal((maintModalText.match(/closeOutcome\.reason\s*===\s*'uipi_access_denied'/g) ?? []).length, 2, 'MaintenanceModal 清理与还原均必须处理 uipi_access_denied');
 
   // 3. AddAccountModal 内联错误与状态文案必须经过 maskEmailsInText 脱敏
-  const addModalText = await readFile(new URL('../windows/app/src/sheets/AddAccountModal.tsx', import.meta.url), 'utf8');
+  const addModalText =
+    (await readFile(new URL('../windows/app/src/sheets/AddAccountModal.tsx', import.meta.url), 'utf8')) +
+    '\n' +
+    (await readFile(new URL('../windows/app/src/sheets/add-account/AddAccountOAuthAndExport.tsx', import.meta.url), 'utf8'));
   assert.match(
     addModalText,
     /maskEmailsInText\(\s*errorMsg\s*\|\|\s*statusMsg|maskText\(\s*errorMsg\s*\|\|\s*statusMsg\s*\)/,
@@ -1494,11 +1499,13 @@ test('Windows 批次修复回归 (W-01..W-05前半 & B-10前半): 会话隔离�
     readFile(new URL('../windows/app/src-tauri/src/config.rs', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src-tauri/src/tray.rs', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src-tauri/src/commands.rs', import.meta.url), 'utf8'),
-    readFile(new URL('../windows/app/src/lib/types.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../windows/app/src/lib/types-core.ts', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src/lib/tauri.ts', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src/context/AppContext.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../windows/app/src/windows/TrayWindow.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../windows/app/src/pages/SettingsPage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../windows/app/src/pages/SettingsPage.tsx', import.meta.url), 'utf8').then(async (a) =>
+      a + '\n' + (await readFile(new URL('../windows/app/src/pages/settings/SettingsEnhancementsAndSync.tsx', import.meta.url), 'utf8')),
+    ),
     readFile(new URL('../tools/gravitybox-win.nsi', import.meta.url), 'utf8'),
     readFile(new URL('../assets/model-catalog.json', import.meta.url), 'utf8'),
     readFile(new URL('../assets/pricing-feed.json', import.meta.url), 'utf8'),
@@ -1705,7 +1712,10 @@ test('smoke-test-win-package: 便携包布局、build-info 校验、Helper 解�
   assert.match(trashRs, /ancestor_cursor\.rfind\('\\\\'\)/, 'trash.rs 必须逐级校验中间父目录重解析点');
   const configRs = await readFile(new URL('../windows/app/src-tauri/src/config.rs', import.meta.url), 'utf8');
   assert.match(configRs, /!matches!\(cfg\.quota_refresh_minutes,\s*0\s*\|\s*5\s*\|\s*10\s*\|\s*15\s*\|\s*30\s*\|\s*60\)/, 'config.rs 必须对 quota_refresh_minutes 实施 6 档白名单归一');
-  const appContextTsx = await readFile(new URL('../windows/app/src/context/AppContext.tsx', import.meta.url), 'utf8');
+  const appContextTsx =
+    (await readFile(new URL('../windows/app/src/context/AppContext.tsx', import.meta.url), 'utf8')) +
+    '\n' +
+    (await readFile(new URL('../windows/app/src/context/useAppLifecycle.ts', import.meta.url), 'utf8'));
   assert.match(appContextTsx, /allowedIntervals\s*=\s*\[5,\s*10,\s*15,\s*30,\s*60\]/, 'AppContext 定时刷新必须校验 6 档白名单');
 });
 
@@ -1743,7 +1753,10 @@ test('windows/app smoke-ui: i18n 漏译检出、跨平台浏览器解析、Mock 
   const pricingModalSrc = await readFile(new URL('../windows/app/src/sheets/PricingSyncModal.tsx', import.meta.url), 'utf8');
   assert.equal(pricingModalSrc.includes("toFixed(4).replace(/\\.?0+$/, '')"), true, 'fmtRate 必须去除小数点与尾零，避免整数费率渲染成 $10.');
 
-  const settingsPageSrc = await readFile(new URL('../windows/app/src/pages/SettingsPage.tsx', import.meta.url), 'utf8');
+  const settingsPageSrc =
+    (await readFile(new URL('../windows/app/src/pages/SettingsPage.tsx', import.meta.url), 'utf8')) +
+    '\n' +
+    (await readFile(new URL('../windows/app/src/pages/settings/SettingsEnhancementsAndSync.tsx', import.meta.url), 'utf8'));
   assert.equal(settingsPageSrc.includes("t('settings.section.general')"), true, 'Windows 设置页第一分组标题必须与 macOS 同步为 settings.section.general');
   assert.equal(settingsPageSrc.includes("t('settings.section.system_storage')"), false, 'Windows 设置页不应再使用旧的 settings.section.system_storage 标题');
   assert.equal(settingsPageSrc.includes("t('settings.section.refresh_sync')"), true, 'Windows 设置页第三分组标题必须与 macOS 同步为 settings.section.refresh_sync');
@@ -2019,7 +2032,13 @@ test('B06-01: Windows backendRequest 将 ok:false 转为 BackendRequestError，�
   assert.match(addModalSrc, /command:\s*'account_export_backup'/);
   assert.match(addModalSrc, /if \(res\.ok === false \|\| \(typeof res\.count === 'number' && res\.count <= 0\)\)/);
 
-  const appCtxSrc = await readFile(join(repoRoot, 'windows/app/src/context/AppContext.tsx'), 'utf8');
+  const appCtxSrc = (
+    await Promise.all([
+      readFile(join(repoRoot, 'windows/app/src/context/AppContext.tsx'), 'utf8'),
+      readFile(join(repoRoot, 'windows/app/src/context/useReleaseUpdater.ts'), 'utf8'),
+      readFile(join(repoRoot, 'windows/app/src/context/useAccountAndSystemActions.ts'), 'utf8'),
+    ])
+  ).join('\n');
   assert.match(appCtxSrc, /await backendRequestRaw<ReleaseUpdateCheckReply>\(\{\s*command:\s*'release_update_check'/);
   assert.match(appCtxSrc, /await backendRequest<\{\s*message\?: string\s*\}>\(\{\s*command:\s*'account_switch'/);
 });
@@ -2116,7 +2135,10 @@ test('B06-05: 双端隐私开关写盘失败时开启立即保护并告警、关
   assert.match(swiftSrc, /accounts\.privacy\.save_failed_enabled/);
   assert.match(swiftSrc, /"command": "privacy_mask_set"/);
 
-  const winCtxSrc = await readFile(join(repoRoot, 'windows/app/src/context/AppContext.tsx'), 'utf8');
+  const winCtxSrc =
+    (await readFile(join(repoRoot, 'windows/app/src/context/AppContext.tsx'), 'utf8')) +
+    '\n' +
+    (await readFile(join(repoRoot, 'windows/app/src/context/useAppLifecycle.ts'), 'utf8'));
   assert.match(winCtxSrc, /accounts\.privacy\.save_failed_disable/);
   assert.match(winCtxSrc, /accounts\.privacy\.save_failed_enabled/);
   assert.match(winCtxSrc, /broadcastPrivacyMask\(true\)/);
@@ -2174,7 +2196,10 @@ test('A5-01: Windows 导航 5→6 迁移覆盖 1.3.2 首次升级、二次启动
     page: 'about', lastPage: 5, lastPageKey: 'about', navigationVersion: 6, migrated: true,
   });
 
-  const configRs = await readFile(join(repoRoot, 'windows/app/src-tauri/src/config.rs'), 'utf8');
+  const configRs =
+    (await readFile(join(repoRoot, 'windows/app/src-tauri/src/config.rs'), 'utf8')) +
+    '\n' +
+    (await readFile(join(repoRoot, 'windows/app/src-tauri/src/config/tests.rs'), 'utf8'));
   assert.match(configRs, /const CURRENT_NAVIGATION_VERSION: u32 = 6;/);
   assert.match(configRs, /fn migrate_navigation\(cfg: &mut UiConfig\)/);
   assert.match(configRs, /fn migrates_legacy_five_page_navigation_to_six_pages_once\(/);
