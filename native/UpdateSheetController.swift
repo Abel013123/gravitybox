@@ -470,6 +470,7 @@ final class UpdateSheetController: NSObject, NSWindowDelegate {
                 progressBar.indeterminate = false
                 progressBar.progress = 1.0
                 progressBackToNotesBtn.title = L10n.t("update.sheet.view_notes", fallback: "查看更新内容")
+                progressBackToNotesBtn.isEnabled = true
                 progressBackToNotesBtn.isHidden = false
                 progressSecondaryBtn.title = L10n.t("update.sheet.later", fallback: "稍后再说")
                 progressSecondaryBtn.isEnabled = true
@@ -550,14 +551,16 @@ final class UpdateSheetController: NSObject, NSWindowDelegate {
                         total: app.updateManager.downloadTotalBytes
                     )
                 }
+                let isCancelling = app.updateManager.downloadCancelling
                 progressBackToNotesBtn.title = L10n.t("update.sheet.view_notes", fallback: "查看更新内容")
+                progressBackToNotesBtn.isEnabled = !isCancelling
                 progressBackToNotesBtn.isHidden = false
                 progressSecondaryBtn.title = L10n.t("update.sheet.continue_background", fallback: "后台继续")
-                progressSecondaryBtn.isEnabled = true
+                progressSecondaryBtn.isEnabled = !isCancelling
                 progressSecondaryBtn.isHidden = false
                 progressActionBtn.title = L10n.t("about.cancel_download", fallback: "取消下载")
                 progressActionBtn.bezelColor = nil
-                progressActionBtn.isEnabled = true
+                progressActionBtn.isEnabled = !isCancelling
                 targetHeight = Self.progressSheetHeight
             }
 
@@ -678,8 +681,6 @@ final class UpdateSheetController: NSObject, NSWindowDelegate {
         case .downloading:
             progressActionBtn.isEnabled = false
             app.updateManager.cancelDownload()
-            enteredProgressFlow = false
-            refreshState()
         case .readyToInstall:
             app.updateManager.installRelease(release)
         default:

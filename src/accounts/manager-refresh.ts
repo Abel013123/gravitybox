@@ -2,10 +2,10 @@
  * 账号配额刷新编排：in-flight 去重、取消隔离、本地官方进程探测合并与池级批量刷新。
  */
 
-import { readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bt } from '../i18n.js';
 import { atomicJson, sanitizeError } from '../files.js';
+import { pruneQuotaRejectedDirectory } from '../state-dir-retention.js';
 import { CloudQuotaAuthorityError, mergeSubscriptionTier } from '../account-probe.js';
 import {
   CodedAccountError,
@@ -240,16 +240,15 @@ export async function refreshQuotaForAccount(
               at: new Date().toISOString(),
               accountId: account.id,
               reason: error.message,
-              quota: account.quota,
-            });
-            try {
-              const files = (await readdir(rejectedDir)).filter(f => f.endsWith('.json')).sort();
-              if (files.length > 20) {
-                for (const old of files.slice(0, files.length - 20)) {
-                  await unlink(join(rejectedDir, old)).catch(() => {});
-                }
-              }
-            } catch {}
+              quotaSummary: {
+                source: account.quota.source ?? 'unknown',
+                subscription_tier: account.quota.subscription_tier ?? null,
+                last_updated: account.quota.last_updated ?? 0,
+                model_count: account.quota.models?.length ?? 0,
+                group_count: account.quota.quota_groups?.length ?? 0,
+              },
+            }, undefined, { compact: true });
+            await pruneQuotaRejectedDirectory(rejectedDir).catch(() => {});
           }
           account.quota = {
             models: [],
@@ -387,11 +386,16 @@ export async function refreshQuotaFromProviderRecord(
     try {
       const harvested = await ctx.harvestActiveSessionTokenIfMatched(account.email);
       const currentExp = Number.isFinite(account.token?.expiry_timestamp) ? account.token.expiry_timestamp : 0;
+      const harvestedUnified = harvested?.token?.unified === true;
+      const currentUnified = account.token?.unified === true;
+      const slotChanged = Boolean(harvested && harvestedUnified !== currentUnified);
       if (
         harvested
         && harvested.token.refresh_token
-        && Number.isFinite(harvested.token.expiry_timestamp)
-        && harvested.token.expiry_timestamp > currentExp + 60
+        && (
+          slotChanged
+          || (Number.isFinite(harvested.token.expiry_timestamp) && harvested.token.expiry_timestamp > currentExp + 60)
+        )
       ) {
         account.token = {
           ...account.token,
@@ -400,6 +404,7 @@ export async function refreshQuotaFromProviderRecord(
           project_id: harvested.token.project_id ?? account.token.project_id ?? null,
           oauth_client_key: harvested.token.oauth_client_key ?? account.token.oauth_client_key ?? null,
           id_token: harvested.token.id_token ?? account.token.id_token ?? null,
+          unified: harvestedUnified ? true : undefined,
         };
       }
     } catch {}

@@ -9,6 +9,7 @@ extension AppUpdateManager {
         downloadInFlight = true
         downloadIsSilent = silent
         downloadVerifying = false
+        downloadCancelling = false
         downloadedDMGURL = nil
         downloadProgressPercent = nil
         downloadCompletedBytes = 0
@@ -78,6 +79,10 @@ extension AppUpdateManager {
                             throw URLError(.badServerResponse)
                         }
                         shaText = decoded
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let urlErr as URLError where urlErr.code == .cancelled {
+                        throw urlErr
                     } catch {
                         throw UpdatePackageIntegrity.failure(L10n.t("update.error.sha_read_failed", fallback: "无法读取 SHA-256 校验文件，已停止更新，请稍后重试。"))
                     }
@@ -151,6 +156,7 @@ extension AppUpdateManager {
                 self.downloadInFlight = false
                 self.downloadIsSilent = false
                 self.downloadVerifying = false
+                self.downloadCancelling = false
                 self.downloadProgressPercent = nil
                 self.downloadCompletedBytes = 0
                 self.downloadTotalBytes = 0
@@ -203,11 +209,17 @@ extension AppUpdateManager {
     func cancelDownload() {
         pendingInstallAfterDownload = false
         downloadIsSilent = false
-        downloadVerifying = false
-        downloadProgressPercent = nil
-        downloadCompletedBytes = 0
-        downloadTotalBytes = 0
+        if downloadInFlight {
+            downloadCancelling = true
+        } else {
+            downloadVerifying = false
+            downloadProgressPercent = nil
+            downloadCompletedBytes = 0
+            downloadTotalBytes = 0
+        }
         downloadTask?.cancel()
+        app.syncUpdatePromptControls()
+        onStateChanged?()
     }
 
     func demoteDownloadToBackground() {

@@ -112,6 +112,29 @@ export function getCliCredentialPaths(
   ];
 }
 
+export function resolveAllowedCliCredentialPath(
+  ctx: Pick<SwitchCliReconcileContext, 'stateDir' | 'homeDir' | 'geminiDir'>,
+  filePath: string,
+): string | null {
+  if (typeof filePath !== 'string' || !filePath.trim()) return null;
+  if (filePath.split(/[\\/]+/).includes('..')) return null;
+  const allowed = new Set([
+    ...getCliCredentialPaths(ctx, { targetUnified: false }),
+    ...getCliCredentialPaths(ctx, { targetUnified: true }),
+  ]);
+  for (const candidate of allowed) {
+    if (pathsEqual(filePath, candidate)) return candidate;
+  }
+  return null;
+}
+
+export function isAllowedCliCredentialPath(
+  ctx: Pick<SwitchCliReconcileContext, 'stateDir' | 'homeDir' | 'geminiDir'>,
+  filePath: string,
+): boolean {
+  return resolveAllowedCliCredentialPath(ctx, filePath) !== null;
+}
+
 function getStaleUnifiedTokenFilePath(
   ctx: Pick<SwitchCliReconcileContext, 'stateDir' | 'homeDir' | 'geminiDir'>,
 ): string | null {
@@ -322,30 +345,39 @@ export async function restoreCliSnapshots(
   const retryableSnapshots: CliSnapshot[] = [];
   const externalConflictPaths: string[] = [];
   for (const snap of snapshots) {
+    const canonicalPath = snap && typeof snap.path === 'string'
+      ? resolveAllowedCliCredentialPath(ctx, snap.path)
+      : null;
+    if (!canonicalPath) {
+      const badPath = typeof snap?.path === 'string' ? snap.path : '<invalid>';
+      externalConflictPaths.push(badPath);
+      warnings.push(`${badPath}: skipped restore (disallowed CLI credential path)`);
+      continue;
+    }
     if (!snap.existedBefore || snap.before === null || snap.before === '[REDACTED_CLI]') continue;
     try {
-      const info = await lstat(snap.path).catch((err: NodeJS.ErrnoException) => {
+      const info = await lstat(canonicalPath).catch((err: NodeJS.ErrnoException) => {
         if (err?.code === 'ENOENT') return null;
         throw err;
       });
       if (!info) {
         if (snap.deletedAfter) {
-          await writeCli(snap.path, snap.before);
-          syncedPaths.push(snap.path);
+          await writeCli(canonicalPath, snap.before);
+          syncedPaths.push(canonicalPath);
           continue;
         }
-        externalConflictPaths.push(snap.path);
-        warnings.push(`${snap.path}: skipped restore (file missing)`);
+        externalConflictPaths.push(canonicalPath);
+        warnings.push(`${canonicalPath}: skipped restore (file missing)`);
         continue;
       }
       if (!info.isFile() || info.isSymbolicLink() || !isOwnedByCurrentUser(info)) {
-        externalConflictPaths.push(snap.path);
-        warnings.push(`${snap.path}: skipped non-regular or non-user file`);
+        externalConflictPaths.push(canonicalPath);
+        warnings.push(`${canonicalPath}: skipped non-regular or non-user file`);
         continue;
       }
-      const current = await readFile(snap.path, 'utf8');
+      const current = await readFile(canonicalPath, 'utf8');
       if (current === snap.before) {
-        syncedPaths.push(snap.path);
+        syncedPaths.push(canonicalPath);
         continue;
       }
       const matchesAfterDigest = Boolean(snap.afterDigest && verifySecretDigest(current, snap.afterDigest));
@@ -366,12 +398,12 @@ export async function restoreCliSnapshots(
         }
       }
       if (!matchesAfterDigest && !matchesSameAccountRefresh) {
-        externalConflictPaths.push(snap.path);
-        warnings.push(`${snap.path}: skipped restore due to external CLI credential change`);
+        externalConflictPaths.push(canonicalPath);
+        warnings.push(`${canonicalPath}: skipped restore due to external CLI credential change`);
         continue;
       }
-      await writeCli(snap.path, snap.before);
-      syncedPaths.push(snap.path);
+      await writeCli(canonicalPath, snap.before);
+      syncedPaths.push(canonicalPath);
     } catch (error) {
       retryableSnapshots.push(snap);
       warnings.push(sanitizeError((error as Error)?.message ?? String(error)));
@@ -414,13 +446,23 @@ export async function reconcileRollbackTransaction(
       )
     )
   );
+  const hasInvalidCliSnapshots = (list: unknown): boolean => Boolean(
+    list !== undefined && (
+      !Array.isArray(list) ||
+      list.some(snap =>
+        !snap || typeof (snap as CliSnapshot).path !== 'string' || !isAllowedCliCredentialPath(ctx, (snap as CliSnapshot).path)
+      )
+    )
+  );
   if (
     record.version !== 1 ||
     !['prepared', 'committed'].includes(record.phase) ||
     !pathsEqual(record.databasePath, dbPath) ||
     !Array.isArray(record.files) ||
     record.files.some(f => !isAllowedRollbackFile(f.path)) ||
-    hasInvalidUnifiedFlags
+    hasInvalidUnifiedFlags ||
+    hasInvalidCliSnapshots(record.cliSnapshots) ||
+    hasInvalidCliSnapshots(record.originalJournal?.cliSnapshots)
   ) {
     throw new Error(bt('switch.err.rollback_identity'));
   }
