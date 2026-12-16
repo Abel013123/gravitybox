@@ -1,8 +1,8 @@
 use crate::error::HelperError;
 use crate::process::inspect::classify_app_process_role;
 use crate::util::{
-    has_absolute_local_drive_prefix, has_parent_dir_segment, is_verbatim_unc_path,
-    normalize_win_path, path_file_name_lower, path_matches_prefix,
+    has_absolute_local_drive_prefix, has_parent_dir_segment, is_verbatim_unc_path, normalize_win_path,
+    path_file_name_lower, path_matches_prefix,
 };
 use std::collections::HashMap;
 
@@ -95,9 +95,9 @@ pub(super) fn should_include_process_for_close(
     if exe_lower == "chrome_crashpad_handler.exe" {
         return false;
     }
-    if !has_vm_read
-        && !exe_lower.starts_with("antigravity")
-        && !(include_detached_daemons && exe_lower.starts_with("language_server"))
+    if !(has_vm_read
+        || exe_lower.starts_with("antigravity")
+        || include_detached_daemons && exe_lower.starts_with("language_server"))
     {
         // Without VM_READ we cannot verify whether a non-Antigravity executable (e.g., sidecar/node)
         // belongs to the UI process tree or is a detached daemon; conservatively exclude it unless

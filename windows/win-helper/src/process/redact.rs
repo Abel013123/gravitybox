@@ -27,10 +27,8 @@ pub fn redact_sensitive_cmd_line(cmd: &str) -> String {
     let mut i = 0usize;
 
     while i < bytes.len() {
-        let at_boundary = i == 0
-            || bytes[i - 1].is_ascii_whitespace()
-            || bytes[i - 1] == b'"'
-            || bytes[i - 1] == b'\'';
+        let at_boundary =
+            i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'"' || bytes[i - 1] == b'\'';
 
         if at_boundary && bytes[i] == b'-' {
             let rest_bytes = &bytes[i..];
@@ -44,15 +42,13 @@ pub fn redact_sensitive_cmd_line(cmd: &str) -> String {
                 let rest = &cmd[i..];
                 let after = &rest[proxy_flag.len()..];
                 let is_equals = after.starts_with('=');
-                if let Some((sep_len, val_slice, raw_val, consumed_val_len)) =
-                    parse_flag_value_span(after)
-                {
+                if let Some((sep_len, val_slice, raw_val, consumed_val_len)) = parse_flag_value_span(after) {
                     let is_quoted = val_slice.starts_with('"') || val_slice.starts_with('\'');
                     // Do not swallow a subsequent `--flag` when `--proxy-server` was passed without a value.
                     if is_equals || is_quoted || !raw_val.starts_with("--") {
                         out.push_str(&rest[..proxy_flag.len() + sep_len]);
-                        let clean = redact_proxy_entry_or_rules(raw_val)
-                            .unwrap_or_else(|| "[REDACTED]".to_string());
+                        let clean =
+                            redact_proxy_entry_or_rules(raw_val).unwrap_or_else(|| "[REDACTED]".to_string());
                         if val_slice.starts_with('"') {
                             out.push('"');
                             out.push_str(&clean);
@@ -86,12 +82,9 @@ pub fn redact_sensitive_cmd_line(cmd: &str) -> String {
                 let rest = &cmd[i..];
                 let after = &rest[flag.len()..];
                 let is_equals = after.starts_with('=');
-                if let Some((sep_len, val_slice, raw_val, consumed_val_len)) =
-                    parse_flag_value_span(after)
-                {
+                if let Some((sep_len, val_slice, raw_val, consumed_val_len)) = parse_flag_value_span(after) {
                     let is_quoted = val_slice.starts_with('"') || val_slice.starts_with('\'');
-                    if !raw_val.is_empty() && (is_equals || is_quoted || !raw_val.starts_with("--"))
-                    {
+                    if !raw_val.is_empty() && (is_equals || is_quoted || !raw_val.starts_with("--")) {
                         out.push_str(&rest[..flag.len() + sep_len]);
                         if val_slice.starts_with('"') {
                             out.push_str("\"[REDACTED]\"");
@@ -138,7 +131,7 @@ fn find_closing_quote(after_q: &str, quote_byte: u8) -> Option<usize> {
                 backslashes += 1;
                 back -= 1;
             }
-            if backslashes % 2 == 0 {
+            if backslashes.is_multiple_of(2) {
                 return Some(idx);
             }
         }
@@ -281,17 +274,12 @@ fn split_proxy_url_scheme(s: &str) -> (&str, &str) {
 /// Strip `user:pass@` authority credentials from a proxy URL before storing or serializing.
 pub fn redact_proxy_url_credentials(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 2048
-        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
-    {
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return None;
     }
 
     let (scheme_prefix, rest) = split_proxy_url_scheme(trimmed);
-    let auth_end = rest
-        .find(|c| matches!(c, '/' | '?' | '#'))
-        .unwrap_or(rest.len());
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..auth_end];
     let host_port = match authority.rfind('@') {
         Some(at_idx) => &authority[at_idx + 1..],
@@ -312,10 +300,7 @@ fn is_chromium_proxy_rule_scheme(proto: &str) -> bool {
 
 fn redact_proxy_entry_or_rules(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 2048
-        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
-    {
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return None;
     }
     let non_empty_segments: Vec<&str> = trimmed
@@ -329,9 +314,7 @@ fn redact_proxy_entry_or_rules(raw: &str) -> Option<String> {
     let is_protocol_rule_list = !non_empty_segments.is_empty()
         && non_empty_segments.iter().all(|seg| {
             seg.split_once('=')
-                .map(|(proto, target)| {
-                    is_chromium_proxy_rule_scheme(proto) && !target.trim().is_empty()
-                })
+                .map(|(proto, target)| is_chromium_proxy_rule_scheme(proto) && !target.trim().is_empty())
                 .unwrap_or(false)
         });
     if is_protocol_rule_list {
@@ -346,9 +329,7 @@ fn redact_proxy_entry_or_rules(raw: &str) -> Option<String> {
                 // Any non-empty path, query, or fragment followed by more semicolon segments is ambiguous
                 // (e.g. `/p;https=secret` or `?a=1;https=secret`): fail closed (`None`) so downstream
                 // never leaks query/path secrets and never misclassifies a truncated rule list as `Matched`.
-                let has_ambiguous_suffix = target_rest
-                    .trim_end_matches('/')
-                    .contains(|c| matches!(c, '/' | '?' | '#'));
+                let has_ambiguous_suffix = target_rest.trim_end_matches('/').contains(['/', '?', '#']);
                 if has_ambiguous_suffix && idx + 1 < total_segments {
                     return None;
                 }
@@ -376,6 +357,7 @@ pub struct CliProxyServerScan {
 }
 
 /// Extract and redact `--proxy-server` value from a process command line (if present).
+#[allow(dead_code)]
 pub fn extract_cli_proxy_server(cmd_line: &str) -> Option<String> {
     scan_cli_proxy_server(cmd_line).value
 }
@@ -495,8 +477,7 @@ mod tests {
         }
         // Valid schemes keep working.
         assert_eq!(
-            redact_proxy_url_credentials("socks5h://u:SYNTH_SECRET@127.0.0.1:1080/?n=http://x")
-                .as_deref(),
+            redact_proxy_url_credentials("socks5h://u:SYNTH_SECRET@127.0.0.1:1080/?n=http://x").as_deref(),
             Some("socks5h://127.0.0.1:1080")
         );
         // Rule-list target with nested `://` in its query is still ambiguous -> rejected.

@@ -69,11 +69,7 @@ pub(crate) fn normalize_and_validate_http_proxy_url(raw: &str) -> Option<String>
     if let Some(stripped) = remainder.strip_suffix('/') {
         remainder = stripped;
     }
-    if remainder.is_empty()
-        || remainder.contains('/')
-        || remainder.contains('?')
-        || remainder.contains('#')
-    {
+    if remainder.is_empty() || remainder.contains('/') || remainder.contains('?') || remainder.contains('#') {
         return None;
     }
 
@@ -221,7 +217,7 @@ pub(crate) fn parse_windows_proxy_server_value(
     }
 
     let final_http = http_url.clone().or_else(|| https_url.clone())?;
-    let final_https = https_url.or_else(|| http_url)?;
+    let final_https = https_url.or(http_url)?;
     Some((final_http, final_https, sanitize_no_proxy_list(raw_override)))
 }
 
@@ -232,8 +228,8 @@ pub(super) fn read_windows_system_proxy_env() -> Option<(String, String, String)
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
-        REG_DWORD, REG_EXPAND_SZ, REG_SZ,
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD,
+        REG_EXPAND_SZ, REG_SZ,
     };
 
     struct RegGuard(HKEY);
@@ -252,15 +248,8 @@ pub(super) fn read_windows_system_proxy_env() -> Option<(String, String, String)
         .chain(Some(0))
         .collect();
     let mut hkey: HKEY = null_mut();
-    let open_res = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            0,
-            KEY_QUERY_VALUE,
-            &mut hkey,
-        )
-    };
+    let open_res =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) };
     if open_res != ERROR_SUCCESS || hkey.is_null() {
         return None;
     }
@@ -304,8 +293,7 @@ pub(super) fn read_windows_system_proxy_env() -> Option<(String, String, String)
         };
         if probe != ERROR_SUCCESS
             || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ)
-            || len < 2
-            || len > 32_768
+            || !(2..=32_768).contains(&len)
         {
             return None;
         }
@@ -367,17 +355,14 @@ where
         .and_then(normalize_and_validate_http_proxy_url);
 
     if http_url.is_none() && https_url.is_none() {
-        if let Some(ep) = raw_all
-            .as_deref()
-            .and_then(normalize_and_validate_http_proxy_url)
-        {
+        if let Some(ep) = raw_all.as_deref().and_then(normalize_and_validate_http_proxy_url) {
             http_url = Some(ep.clone());
             https_url = Some(ep);
         }
     }
 
     let final_http = http_url.clone().or_else(|| https_url.clone())?;
-    let final_https = https_url.or_else(|| http_url)?;
+    let final_https = https_url.or(http_url)?;
     Some(LaunchProxyPlan {
         http_url: final_http,
         https_url: final_https,
@@ -406,15 +391,13 @@ pub(crate) fn resolve_launch_proxy_plan(state_dir: Option<&Path>) -> Option<Laun
     let dir = state_dir?;
     let cfg = load_config(dir);
     match cfg.antigravity_proxy_mode.as_str() {
-        "manual" => {
-            normalize_and_validate_http_proxy_url(&cfg.antigravity_proxy_manual_url).map(|url| {
-                LaunchProxyPlan {
-                    http_url: url.clone(),
-                    https_url: url,
-                    no_proxy: "127.0.0.1,localhost,::1".to_string(),
-                }
-            })
-        }
+        "manual" => normalize_and_validate_http_proxy_url(&cfg.antigravity_proxy_manual_url).map(|url| {
+            LaunchProxyPlan {
+                http_url: url.clone(),
+                https_url: url,
+                no_proxy: "127.0.0.1,localhost,::1".to_string(),
+            }
+        }),
         "system" => read_windows_system_proxy_plan(),
         _ => None,
     }
@@ -425,9 +408,7 @@ pub(super) fn proxy_url_has_userinfo(url: &str) -> bool {
         Some(idx) => &url[idx + 3..],
         None => url,
     };
-    let auth_end = rest
-        .find(|c| matches!(c, '/' | '?' | '#'))
-        .unwrap_or(rest.len());
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     rest[..auth_end].contains('@')
 }
 
