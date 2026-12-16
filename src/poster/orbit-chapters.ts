@@ -49,7 +49,11 @@ export function renderOrbitChronicleChapter(c: OrbitCanvas): string {
     934,
     localize(
       '并肩 ' + fmt(days) + ' 天   ·   共 ' + fmt(totals.total_sessions) + ' 场对话',
-      fmt(days) + ' days together   ·   ' + fmt(totals.total_sessions) + ' conversations',
+      fmt(days) +
+        (days === 1 ? ' day' : ' days') +
+        ' together   ·   ' +
+        fmt(totals.total_sessions) +
+        (totals.total_sessions === 1 ? ' conversation' : ' conversations'),
     ),
     42,
     550,
@@ -62,39 +66,60 @@ export function renderOrbitChronicleChapter(c: OrbitCanvas): string {
     text(72, 1204, model, 71, 680, foreground, 'start', -2, 628) +
     text(1008, 1204, share, 82, 700, gold, 'end', -3, 274);
   const months = annual.monthly_top_models;
-  const max = Math.max(1, ...months.map((row) => row.month_tokens));
+  const safeMonthTok = (v: number) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const max = Math.max(1, ...months.map((row) => safeMonthTok(row.month_tokens)));
   const monthlyX = (i: number) => (months.length === 1 ? 540 : 104 + (i * 872) / (months.length - 1));
-  const interval = Math.max(1, Math.ceil(months.length / (annual.year ? 12 : 6)));
-  const contour = months.map((month) => 1378 - (124 * month.month_tokens) / max);
+  const contour = months.map((month) => 1410 - (134 * safeMonthTok(month.month_tokens)) / max);
   const wave = light ? linear(ink, gold, ink) : linear(secondary, gold, highlight);
-  artwork += renderOrbitMonthlyContours(c, contour, 104, 872 / Math.max(1, months.length - 1), 1422, wave, 32);
+  artwork += renderOrbitMonthlyContours(c, contour, 104, 872 / Math.max(1, months.length - 1), 1456, wave, 32);
   artwork += repeatSvg(months.length, (i) => {
     const month = months[i]!;
     const x = monthlyX(i);
-    const label = annual.year ? month.month.slice(-2) : month.month.slice(2).replace('-', '.');
-    return (
-      nodeDot(x, contour[i]!, month.month_tokens === max ? 10 : 5, month.month_tokens === max) +
-      (i % interval === 0 ? text(x, 1460, label, 36, 550) : '')
-    );
+    const isPeak = safeMonthTok(month.month_tokens) === max;
+    return nodeDot(x, contour[i]!, isPeak ? 10 : 5, isPeak);
   });
-  const peakMonth = months.find((row) => row.month_tokens === max);
-  if (peakMonth) {
-    const peakMonthText = annual.year
-      ? formatShortMonthLabel(peakMonth.month, en)
-      : peakMonth.month;
-    artwork += text(
-      540,
-      1534,
-      localize('月用量峰值', 'Peak month') +
-        '   ·   ' +
-        peakMonthText +
-        '   ·   ' +
-        compactTokens(max) +
-        ' Tokens',
-      35,
-      540,
-      gold,
-    );
+  const rawLeadTokens = top?.tokens;
+  const rawLeadRequests = top?.requests;
+  const leadTokens = typeof rawLeadTokens === 'number' && Number.isFinite(rawLeadTokens) && rawLeadTokens > 0 ? rawLeadTokens : 0;
+  const leadRequests =
+    typeof rawLeadRequests === 'number' && Number.isFinite(rawLeadRequests) && rawLeadRequests > 0
+      ? Math.round(rawLeadRequests)
+      : 0;
+  if (leadTokens > 0) {
+    const leadSummary =
+      leadRequests > 0
+        ? localize(
+            '累计陪你走过 ' + compactTokens(leadTokens) + ' Tokens · ' + fmt(leadRequests) + ' 次调用',
+            compactTokens(leadTokens) +
+              ' tokens · ' +
+              fmt(leadRequests) +
+              (leadRequests === 1 ? ' exchange with you' : ' exchanges with you'),
+          )
+        : localize(
+            '累计陪你走过 ' + compactTokens(leadTokens) + ' Tokens',
+            compactTokens(leadTokens) + ' tokens with you',
+          );
+    artwork += text(540, 1528, leadSummary, 35, 540, gold);
+  } else {
+    const peakMonth = months.find((row) => row.month_tokens === max);
+    if (peakMonth) {
+      const peakMonthText = annual.year
+        ? formatShortMonthLabel(peakMonth.month, en)
+        : peakMonth.month;
+      artwork += text(
+        540,
+        1528,
+        localize('月用量峰值', 'Peak month') +
+          '   ·   ' +
+          peakMonthText +
+          '   ·   ' +
+          compactTokens(max) +
+          ' Tokens',
+        35,
+        540,
+        gold,
+      );
+    }
   }
   const { h, maximum, peak, hh } = rhythm();
   const pct = safeCacheHitPct;
@@ -138,12 +163,13 @@ export function renderOrbitChronicleChapter(c: OrbitCanvas): string {
     2292,
     recent ? first.slice(0, 7) + ' — ' + last.slice(0, 7) : localize('编码足迹', 'Daily activity'),
   );
-  const streak = annual.longest_streak_range?.days ?? 0;
+  const rawStreak = annual.longest_streak_range?.days ?? 0;
+  const streak = Number.isFinite(rawStreak) && rawStreak > 1 ? Math.round(rawStreak) : 0;
   if (streak > 1)
     artwork += text(
       1008,
       2292,
-      localize('最长连续 ' + streak + ' 天', streak + '-day streak'),
+      localize('最长连续 ' + fmt(streak) + ' 天', fmt(streak) + '-day streak'),
       37,
       550,
       foreground,
@@ -189,7 +215,11 @@ export function renderOrbitCoverChapter(c: OrbitCanvas): string {
     1280,
     localize(
       '并肩 ' + fmt(days) + ' 天   ·   共 ' + fmt(totals.total_sessions) + ' 场对话',
-      fmt(days) + ' days together   ·   ' + fmt(totals.total_sessions) + ' conversations',
+      fmt(days) +
+        (days === 1 ? ' day' : ' days') +
+        ' together   ·   ' +
+        fmt(totals.total_sessions) +
+        (totals.total_sessions === 1 ? ' conversation' : ' conversations'),
     ),
     accent,
     44,
@@ -199,7 +229,7 @@ export function renderOrbitCoverChapter(c: OrbitCanvas): string {
 
 export function renderOrbitModelJourneyChapter(c: OrbitCanvas): string {
   const { annual, en, light, primary, highlight, ink, foreground, accent, glow } = c;
-  const { leader, text, localize, linear, path, ellipse, haloFill, nodeDot, aura, star, note } = c;
+  const { leader, text, localize, linear, path, ellipse, haloFill, nodeDot, aura, star, note, fmt } = c;
   let artwork = '';
   const { top, share } = leader();
   artwork += text(
@@ -212,43 +242,38 @@ export function renderOrbitModelJourneyChapter(c: OrbitCanvas): string {
     'start',
     -3,
   );
-  const shareTag = localize(annual.year ? '年度主力模型' : '最常用模型', 'Most-used model');
+  const shareTag = localize(annual.year ? '年度主力模型' : '主力模型', 'Leading model');
   artwork +=
     `<text x="70" y="418" text-anchor="start">` +
     `<tspan fill="${accent}" font-size="145" font-weight="720" letter-spacing="-5">${escapeXml(share)}</tspan>` +
     `<tspan dx="30" dy="-10" fill="${foreground}" font-size="42" font-weight="540" letter-spacing="0">${escapeXml(shareTag)}</tspan>` +
     '</text>';
   const months = annual.monthly_top_models;
-  const maximum = Math.max(1, ...months.map((z) => z.month_tokens));
+  const safeMonthTok = (v: number) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const maximum = Math.max(1, ...months.map((z) => safeMonthTok(z.month_tokens)));
   const dx = (annual.year ? 892 : 864) / Math.max(1, months.length - 1);
   const start = months.length === 1 ? 540 : annual.year ? 94 : 108;
-  const change = annual.model_bond.transition_moment;
-  const index = months.length > 1 ? months.findIndex((row) => row.month === change?.month) : -1;
-  const curveY = months.map((z) => 987 - 381 * (z.month_tokens / maximum));
+  const curveY = months.map((z) => 1027 - 401 * (safeMonthTok(z.month_tokens) / maximum));
   const wave = light ? linear(ink, primary, ink) : glow;
-  if (index >= 0) {
-    const marker = start + index * dx;
-    artwork += path(`M${marker} ${curveY[index]! + 20} V1092`, accent, 2, 0.76);
+  const peakIndex = months.findIndex((row) => safeMonthTok(row.month_tokens) === maximum);
+  if (months.length > 1 && peakIndex >= 0) {
+    const marker = start + peakIndex * dx;
+    artwork += path(`M${marker} ${curveY[peakIndex]! + 20} V1152`, accent, 2, 0.76);
   }
-  artwork += ellipse(570, 872, 830, 427, haloFill(primary, 0.54));
-  artwork += renderOrbitMonthlyContours(c, curveY, start, dx, 1095, wave, 72);
-  const peakIndex = months.findIndex((row) => row.month_tokens === maximum);
-  const interval = Math.max(1, Math.ceil(months.length / (annual.year ? 12 : 6)));
+  artwork += ellipse(570, 912, 830, 427, haloFill(primary, 0.54));
+  artwork += renderOrbitMonthlyContours(c, curveY, start, dx, 1155, wave, 72);
   artwork += repeatSvg(months.length, (j) => {
-    const row = months[j]!;
     const x = start + j * dx;
     const y = curveY[j]!;
     const isTop = j === peakIndex;
-    const label = annual.year ? row.month.slice(-2) : row.month.slice(2).replace('-', '.');
     return (
       nodeDot(x, y, isTop ? 13 : 6, isTop) +
-      (j % interval === 0 ? text(x, 1140, label, 34) : '') +
       (isTop
         ? `<g opacity="${light ? '0.74' : '0.78'}">` +
           text(
             x,
-            y - 34,
-            localize('峰值 ' + compactTokens(maximum), 'Peak · ' + compactTokens(maximum)),
+            y - (months.length > 1 ? 46 : 34),
+            localize('月峰值 ' + compactTokens(maximum), 'Peak month · ' + compactTokens(maximum)),
             29,
             540,
             foreground,
@@ -259,22 +284,37 @@ export function renderOrbitModelJourneyChapter(c: OrbitCanvas): string {
     );
   });
   if (months.length === 1)
-    artwork += ellipse(540, 800, 161, 270, haloFill(highlight, 0.45)) + path('M540 615V1080', accent, 4);
-  if (change && index >= 0) {
-    const x = start + index * dx;
+    artwork += ellipse(540, 840, 161, 270, haloFill(highlight, 0.45)) + path('M540 655V1140', accent, 4);
+  else if (peakIndex >= 0) {
+    const x = start + peakIndex * dx;
     artwork +=
-      `<g aria-label="${localize('主力模型切换', 'Model change')}">` +
-      aura(x, curveY[index]!, 86, highlight, 0.79) +
-      star(x, curveY[index]!, 32) +
+      `<g aria-label="${localize('月用量峰值', 'Peak month')}">` +
+      aura(x, curveY[peakIndex]!, 86, highlight, 0.79) +
+      star(x, curveY[peakIndex]!, 32) +
       '</g>';
-    const label = annual.year ? formatShortMonthLabel(change.month, en) : change.month;
-    const before = modelLabel(change.from_display_name);
-    const after = modelLabel(change.to_display_name);
-    const summary =
-      before.length + after.length > 32
-        ? localize(label + '，' + after + ' 接棒成为主力', after + ' took the lead in ' + label)
-        : label + '  ·  ' + before + ' → ' + after;
-    artwork += note(1280, summary, accent, 44);
+  }
+  const rawTopTokens = top?.tokens;
+  const rawTopRequests = top?.requests;
+  const topTokens = typeof rawTopTokens === 'number' && Number.isFinite(rawTopTokens) && rawTopTokens > 0 ? rawTopTokens : 0;
+  const topRequests =
+    typeof rawTopRequests === 'number' && Number.isFinite(rawTopRequests) && rawTopRequests > 0
+      ? Math.round(rawTopRequests)
+      : 0;
+  if (topTokens > 0) {
+    const leadNote =
+      topRequests > 0
+        ? localize(
+            '累计陪你走过 ' + compactTokens(topTokens) + ' Tokens · ' + fmt(topRequests) + ' 次调用',
+            compactTokens(topTokens) +
+              ' tokens · ' +
+              fmt(topRequests) +
+              (topRequests === 1 ? ' exchange with you' : ' exchanges with you'),
+          )
+        : localize(
+            '累计陪你走过 ' + compactTokens(topTokens) + ' Tokens',
+            compactTokens(topTokens) + ' tokens with you',
+          );
+    artwork += note(1280, leadNote, accent, 44);
   } else if (months[peakIndex]) {
     const peakMonthLabel = annual.year
       ? formatShortMonthLabel(months[peakIndex]!.month, en)
@@ -320,9 +360,13 @@ export function renderOrbitComputeAlchemyChapter(c: OrbitCanvas): string {
   });
   artwork += '</g>' + text(540, 754, formatPct(pct) + '%', 112, 720, foreground, 'middle', -4);
   artwork += text(540, 818, localize('缓存命中率', 'Cache hit rate'), 36, 570, foreground);
-  const amount = compactTokens(totals.total_cached_tokens);
+  const safeCachedTokens =
+    Number.isFinite(totals.total_cached_tokens) && totals.total_cached_tokens > 0
+      ? totals.total_cached_tokens
+      : 0;
+  const amount = compactTokens(safeCachedTokens);
   const cacheStory =
-    totals.total_cached_tokens > 0
+    safeCachedTokens > 0
       ? localize(
           amount + ' Tokens 的前文，它都替你记着',
           amount + ' tokens remembered across your sessions',
@@ -378,7 +422,10 @@ export function renderOrbitRhythmAndDepthChapter(c: OrbitCanvas): string {
   artwork += note(
     1280,
     maximum
-      ? localize('此刻灵感最盛 · 共 ' + fmt(maximum) + ' 次对话', 'Peak focus · ' + fmt(maximum) + ' exchanges')
+      ? localize(
+          '此刻灵感最盛 · 共 ' + fmt(maximum) + ' 次调用',
+          'Peak focus · ' + fmt(maximum) + (maximum === 1 ? ' exchange' : ' exchanges'),
+        )
       : localize('节奏还在形成中，等待下一次敲击', 'Your rhythm is still taking shape'),
     accent,
     44,
@@ -388,7 +435,7 @@ export function renderOrbitRhythmAndDepthChapter(c: OrbitCanvas): string {
 
 export function renderOrbitMemorableMomentsChapter(c: OrbitCanvas): string {
   const { annual, en, light, days, highlight, secondary, ink, foreground, accent, base, glow } = c;
-  const { left, localize, text, aura, dot, grad, path, star, note } = c;
+  const { left, localize, text, aura, dot, grad, path, star, note, fmt } = c;
   let artwork = '';
   const night = annual.night_moment;
   const first = annual.daily_activity.find((row) => row.requests > 0)?.date || annual.coverage.start_date;
@@ -443,7 +490,10 @@ export function renderOrbitMemorableMomentsChapter(c: OrbitCanvas): string {
   } else {
     artwork += note(
       1280,
-      localize('从这天起，并肩走过 ' + days + ' 天', days + ' active days since that first hello'),
+      localize(
+        '从这天起，并肩走过 ' + fmt(days) + ' 天',
+        fmt(days) + (days === 1 ? ' active day' : ' active days') + ' since that first hello',
+      ),
       accent,
       44,
     );
