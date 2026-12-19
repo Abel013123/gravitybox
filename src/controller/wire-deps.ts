@@ -2,7 +2,7 @@ import type { CDP } from '../cdp.js';
 import type { Endpoint, PageServiceKind } from '../discovery.js';
 import type { Dictionary } from '../dictionary.js';
 import type { RemoteWindowVerification } from '../ssh-context.js';
-import type { AssistantStatus, PageSession, TranslateFn } from './types.js';
+import type { AssistantStatus, HudLayoutMode, PageSession, TranslateFn } from './types.js';
 import { PreflightProbe } from './preflight-probe.js';
 import { LocalizationCoordinator } from './localization-coordinator.js';
 import { HudCoordinator } from './hud-coordinator.js';
@@ -18,6 +18,8 @@ export interface ControllerOptions {
   inspectPort?: number; // Deprecated: never opens a main-process inspector.
   shortcutEnabled?: boolean;
   hudEnabled?: boolean;
+  hudLayoutMode?: HudLayoutMode;
+  markdownPolishEnabled?: boolean;
   privacyMaskAccounts?: boolean;
   initiallyPaused?: boolean;
   locale?: string;
@@ -48,6 +50,8 @@ export interface ControllerWireHost {
   getEffectiveHudLocale: () => string;
   isPaused: () => boolean;
   isHudEnabled: () => boolean;
+  getHudLayoutMode: () => HudLayoutMode;
+  isMarkdownPolishEnabled: () => boolean;
   isObserveOnly: () => boolean;
   isDormant: () => boolean;
   boot: (url: string, session?: PageSession) => string;
@@ -131,6 +135,8 @@ export function wireControllerCoordinators(host: ControllerWireHost): {
     getEndpoint: () => sessions.endpoint,
     getFixture: () => options.fixture,
     getEffectiveHudLocale: () => host.getEffectiveHudLocale(),
+    getHudLayoutMode: () => host.getHudLayoutMode(),
+    isMarkdownPolishEnabled: () => host.isMarkdownPolishEnabled(),
     isHudEnabled: () => host.isHudEnabled(),
     isStopped: () => sessions.stopped,
     activeAppPath: () => sessions.activeAppPath(),
@@ -152,6 +158,8 @@ export function wireControllerCoordinators(host: ControllerWireHost): {
     getEffectiveHudLocale: () => host.getEffectiveHudLocale(),
     isPaused: () => host.isPaused(),
     isHudEnabled: () => host.isHudEnabled(),
+    getHudLayoutMode: () => host.getHudLayoutMode(),
+    isMarkdownPolishEnabled: () => host.isMarkdownPolishEnabled(),
     isDormant: () => host.isDormant(),
     isStopped: () => sessions.stopped,
     isShortcutEnabled: () => options.shortcutEnabled !== false,

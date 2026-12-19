@@ -3,9 +3,11 @@ import { createHash } from 'node:crypto';
 import { CdpHudBridge } from '../hud.js';
 import { isValidExecutionContextId } from '../cdp.js';
 import type { Endpoint } from '../discovery.js';
+import { MARKDOWN_POLISH_VERSION, buildStandaloneMarkdownPolishScript } from '../md-polish.js';
 import {
   WORLD,
   StaleExecutionContextError,
+  type HudLayoutMode,
   type PageSession,
   type TranslateFn,
 } from './types.js';
@@ -17,6 +19,8 @@ export interface HudCoordinatorDeps {
   getEndpoint: () => Endpoint | undefined;
   getFixture: () => { port: number; origin: string } | undefined;
   getEffectiveHudLocale: () => string;
+  getHudLayoutMode?: () => HudLayoutMode;
+  isMarkdownPolishEnabled?: () => boolean;
   isHudEnabled: () => boolean;
   isStopped: () => boolean;
   activeAppPath: () => string;
@@ -50,10 +54,73 @@ export class HudCoordinator {
     this.hudBootCache.clear();
   }
 
+  public bootMarkdownPolish(enabled: boolean): string {
+    return buildStandaloneMarkdownPolishScript(enabled);
+  }
+
+  public async syncMarkdownPolishInSession(
+    session: PageSession,
+    contextId: number,
+    navGeneration: number,
+    enabled: boolean
+  ): Promise<void> {
+    if (!enabled) {
+      await this.deps
+        .evaluateInIsolatedWorld(
+          session,
+          contextId,
+          navGeneration,
+          `(globalThis.__GRAVITYBOX_BOOT__&&(globalThis.__GRAVITYBOX_BOOT__.markdownPolishEnabled=false),globalThis.__GRAVITYBOX_MD_POLISH__?.remove?.(),document.getElementById('gb-md-polish')?.remove())`
+        )
+        .catch(err => {
+          if (err instanceof StaleExecutionContextError) throw err;
+        });
+      return;
+    }
+    const expectedVersion = JSON.stringify(MARKDOWN_POLISH_VERSION);
+    const hasCurrentApi = Boolean(
+      await this.deps
+        .evaluateInIsolatedWorld(
+          session,
+          contextId,
+          navGeneration,
+          `Boolean(globalThis.__GRAVITYBOX_MD_POLISH__ && typeof globalThis.__GRAVITYBOX_MD_POLISH__.apply === 'function' && globalThis.__GRAVITYBOX_MD_POLISH__.version === ${expectedVersion})`
+        )
+        .catch(err => {
+          if (err instanceof StaleExecutionContextError) throw err;
+          return false;
+        })
+    );
+    if (hasCurrentApi) {
+      await this.deps
+        .evaluateInIsolatedWorld(
+          session,
+          contextId,
+          navGeneration,
+          `(globalThis.__GRAVITYBOX_BOOT__&&(globalThis.__GRAVITYBOX_BOOT__.markdownPolishEnabled=true),globalThis.__GRAVITYBOX_MD_POLISH__.apply(true))`
+        )
+        .catch(err => {
+          if (err instanceof StaleExecutionContextError) throw err;
+        });
+      return;
+    }
+    await this.deps
+      .evaluateInIsolatedWorld(
+        session,
+        contextId,
+        navGeneration,
+        `(globalThis.__GRAVITYBOX_BOOT__&&(globalThis.__GRAVITYBOX_BOOT__.markdownPolishEnabled=true));${this.bootMarkdownPolish(true)}`
+      )
+      .catch(err => {
+        if (err instanceof StaleExecutionContextError) throw err;
+      });
+  }
+
   public bootHud(url: string, standalone: boolean): string {
     const page = new URL(url);
     const effectiveHudLocale = this.deps.getEffectiveHudLocale();
-    const key = `hud:${page.origin}${page.pathname}:${this.hudRuntimeId}:${standalone}:${effectiveHudLocale}`;
+    const hudLayoutMode = this.deps.getHudLayoutMode?.() ?? 'capsule';
+    const key = `hud:${page.origin}${page.pathname}:${this.hudRuntimeId}:${standalone}:${effectiveHudLocale}:${hudLayoutMode}`;
     const cached = this.hudBootCache.get(key);
     if (cached) return cached;
     const hudBootPayload = {
@@ -61,6 +128,7 @@ export class HudCoordinator {
       path: page.pathname,
       runtimeId: this.hudRuntimeId,
       hudEnabled: true,
+      hudLayoutMode,
       locale: effectiveHudLocale,
       standalone,
     };
@@ -145,10 +213,11 @@ export class HudCoordinator {
         await injectPromise;
       }
     }
+    const layoutMode = this.deps.getHudLayoutMode?.() ?? 'capsule';
     const bootFlagPrefix = opts.syncEngineBootFlag
-      ? '(globalThis.__GRAVITYBOX_BOOT__&&(globalThis.__GRAVITYBOX_BOOT__.hudEnabled=true)),'
+      ? `(globalThis.__GRAVITYBOX_BOOT__&&(globalThis.__GRAVITYBOX_BOOT__.hudEnabled=true,globalThis.__GRAVITYBOX_BOOT__.hudLayoutMode=${JSON.stringify(layoutMode)})),`
       : '';
-    const syncExpr = `(${bootFlagPrefix}globalThis.__GRAVITYBOX_ATTACH_HUD__?.(), globalThis.__GRAVITYBOX_HUD_V1__?.setStandalone?.(${opts.standalone}), globalThis.__GRAVITYBOX_HUD_V1__?.setLanguage?.(${JSON.stringify(opts.locale)}), globalThis.__GRAVITYBOX_HUD_V1__?.setEnabled?.(true), globalThis.__GRAVITYBOX_HUD_V1__?.syncAllSessions?.())`;
+    const syncExpr = `(${bootFlagPrefix}globalThis.__GRAVITYBOX_ATTACH_HUD__?.(), globalThis.__GRAVITYBOX_HUD_V1__?.setStandalone?.(${opts.standalone}), globalThis.__GRAVITYBOX_HUD_V1__?.setLanguage?.(${JSON.stringify(opts.locale)}), globalThis.__GRAVITYBOX_HUD_V1__?.setLayoutMode?.(${JSON.stringify(layoutMode)}), globalThis.__GRAVITYBOX_HUD_V1__?.setEnabled?.(true), globalThis.__GRAVITYBOX_HUD_V1__?.syncAllSessions?.())`;
     const syncPromise = evalIsolated(syncExpr);
     if (opts.swallowNonStaleError) {
       await syncPromise.catch(err => {
@@ -226,18 +295,24 @@ export class HudCoordinator {
     const evalHudIsolated = (expression: string) =>
       this.deps.evaluateInIsolatedWorld(session, hudContextId, navGeneration, expression);
     try {
-      await evalHudIsolated('(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))');
+      const keepMdPolish = this.deps.isMarkdownPolishEnabled?.() === true;
+      const disposeOpt = keepMdPolish ? '{keepHud:true,keepMdPolish:true}' : '{keepHud:true}';
+      await evalHudIsolated(`(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(${disposeOpt}))`);
       const effectiveHudLocale = this.deps.getEffectiveHudLocale();
+      const hudLayoutMode = this.deps.getHudLayoutMode?.() ?? 'capsule';
       const expectedHudRuntimeId = this.hudRuntimeId || 'runtime';
       if (existingHud?.active && existingHud.runtimeId === expectedHudRuntimeId) {
         await evalHudIsolated(
-          `(globalThis.__GRAVITYBOX_HUD_V1__?.setStandalone?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.setLanguage?.(${JSON.stringify(effectiveHudLocale)}),globalThis.__GRAVITYBOX_HUD_V1__?.setEnabled?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.syncAllSessions?.())`
+          `(globalThis.__GRAVITYBOX_HUD_V1__?.setStandalone?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.setLanguage?.(${JSON.stringify(effectiveHudLocale)}),globalThis.__GRAVITYBOX_HUD_V1__?.setLayoutMode?.(${JSON.stringify(hudLayoutMode)}),globalThis.__GRAVITYBOX_HUD_V1__?.setEnabled?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.syncAllSessions?.())`
         );
       } else {
         await evalHudIsolated(this.bootHud(session.url, true));
         await evalHudIsolated(
-          `(globalThis.__GRAVITYBOX_HUD_V1__?.setStandalone?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.setLanguage?.(${JSON.stringify(effectiveHudLocale)}),globalThis.__GRAVITYBOX_HUD_V1__?.setEnabled?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.syncAllSessions?.())`
+          `(globalThis.__GRAVITYBOX_HUD_V1__?.setStandalone?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.setLanguage?.(${JSON.stringify(effectiveHudLocale)}),globalThis.__GRAVITYBOX_HUD_V1__?.setLayoutMode?.(${JSON.stringify(hudLayoutMode)}),globalThis.__GRAVITYBOX_HUD_V1__?.setEnabled?.(true),globalThis.__GRAVITYBOX_HUD_V1__?.syncAllSessions?.())`
         );
+      }
+      if (keepMdPolish) {
+        await this.syncMarkdownPolishInSession(session, hudContextId, navGeneration, true);
       }
       session.languageMode = 'en';
       session.bootedConservative = undefined;

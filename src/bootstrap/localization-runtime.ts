@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Controller } from '../controller.js';
+import type { Controller, HudLayoutMode } from '../controller.js';
+import { normalizeHudLayoutModeValue } from '../controller/types.js';
 import {
   DictionaryStore,
   dictionaryFromEntries,
@@ -25,6 +26,8 @@ export interface LocalizationRuntimeInitOptions {
   configuredAppLanguage: unknown;
   configuredTranslationEnabled: unknown;
   configuredHudEnabled: unknown;
+  configuredHudLayoutMode?: unknown;
+  configuredMarkdownPolishEnabled?: unknown;
   configuredAutoDictionarySync: unknown;
   getController: () => Controller | undefined;
   awaitWriteChain: () => Promise<void>;
@@ -34,6 +37,8 @@ export interface RuntimePreferencesPatch {
   language?: string;
   translationEnabled?: boolean;
   hudEnabled?: boolean;
+  hudLayoutMode?: HudLayoutMode;
+  markdownPolishEnabled?: boolean;
   persistTranslationPreference?: boolean;
 }
 
@@ -44,6 +49,8 @@ export interface LocalizationRuntime {
   initialDictInfo: { baseDir: string; hasTargetDictionary: boolean };
   initiallyPaused: boolean;
   hudEnabled: boolean;
+  hudLayoutMode: HudLayoutMode;
+  markdownPolishEnabled: boolean;
   ensureDictionaryFeedHydrated: () => Promise<void>;
   getApplyChain: () => Promise<void>;
   setExplicitTranslationPreference: (enabled: boolean) => void;
@@ -75,6 +82,8 @@ export async function createLocalizationRuntime(
     configuredAppLanguage,
     configuredTranslationEnabled,
     configuredHudEnabled,
+    configuredHudLayoutMode,
+    configuredMarkdownPolishEnabled,
     configuredAutoDictionarySync,
     getController,
     awaitWriteChain,
@@ -95,7 +104,13 @@ export async function createLocalizationRuntime(
     else throw error;
   }
 
-  const runtimePrefs = await readOptionalJson<{ language?: string; translationEnabled?: boolean; hudEnabled?: boolean }>(
+  const runtimePrefs = await readOptionalJson<{
+    language?: string;
+    translationEnabled?: boolean;
+    hudEnabled?: boolean;
+    hudLayoutMode?: string;
+    markdownPolishEnabled?: boolean;
+  }>(
     join(stateDir, 'runtime-preferences.json'),
     'runtime-preferences.json'
   );
@@ -132,6 +147,18 @@ export async function createLocalizationRuntime(
   let hudEnabled = typeof configuredHudEnabled === 'boolean' ? configuredHudEnabled : true;
   if (runtimePrefs && typeof configuredHudEnabled !== 'boolean' && typeof runtimePrefs.hudEnabled === 'boolean') {
     hudEnabled = runtimePrefs.hudEnabled;
+  }
+  let hudLayoutMode: HudLayoutMode =
+    typeof configuredHudLayoutMode === 'string'
+      ? normalizeHudLayoutModeValue(configuredHudLayoutMode)
+      : normalizeHudLayoutModeValue(runtimePrefs?.hudLayoutMode);
+  let markdownPolishEnabled = typeof configuredMarkdownPolishEnabled === 'boolean' ? configuredMarkdownPolishEnabled : false;
+  if (
+    runtimePrefs &&
+    typeof configuredMarkdownPolishEnabled !== 'boolean' &&
+    typeof runtimePrefs.markdownPolishEnabled === 'boolean'
+  ) {
+    markdownPolishEnabled = runtimePrefs.markdownPolishEnabled;
   }
 
   const store = new DictionaryStore(initialDictInfo.baseDir, userDir);
@@ -205,14 +232,20 @@ export async function createLocalizationRuntime(
       ...currentPrefs,
       translationEnabled: getController()?.snapshot().translationEnabled !== false,
       hudEnabled,
+      hudLayoutMode,
+      markdownPolishEnabled,
       ...persistedPatch,
     };
     if (
       typeof patch.hudEnabled === 'boolean' ||
+      typeof patch.hudLayoutMode === 'string' ||
+      typeof patch.markdownPolishEnabled === 'boolean' ||
       typeof patch.language === 'string' ||
       (persistTranslationPreference && typeof patch.translationEnabled === 'boolean')
     ) {
       if (typeof patch.hudEnabled === 'boolean') hudEnabled = patch.hudEnabled;
+      if (typeof patch.hudLayoutMode === 'string') hudLayoutMode = normalizeHudLayoutModeValue(patch.hudLayoutMode, hudLayoutMode);
+      if (typeof patch.markdownPolishEnabled === 'boolean') markdownPolishEnabled = patch.markdownPolishEnabled;
       const configPath = join(stateDir, 'config.json');
       try {
         await withProcessLease(
@@ -231,6 +264,8 @@ export async function createLocalizationRuntime(
               await atomicJson(configPath, {
                 ...cfg,
                 ...(typeof patch.hudEnabled === 'boolean' ? { hudEnabled } : {}),
+                ...(typeof patch.hudLayoutMode === 'string' ? { hudLayoutMode } : {}),
+                ...(typeof patch.markdownPolishEnabled === 'boolean' ? { markdownPolishEnabled } : {}),
                 ...(typeof patch.language === 'string' ? { appLanguage: patch.language } : {}),
                 ...(persistTranslationPreference && typeof patch.translationEnabled === 'boolean'
                   ? { translationEnabled: patch.translationEnabled }
@@ -334,6 +369,8 @@ export async function createLocalizationRuntime(
     initialDictInfo,
     initiallyPaused,
     hudEnabled,
+    hudLayoutMode,
+    markdownPolishEnabled,
     ensureDictionaryFeedHydrated,
     getApplyChain: () => applyChain,
     setExplicitTranslationPreference: (enabled: boolean) => {

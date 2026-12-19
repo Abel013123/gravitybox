@@ -221,13 +221,40 @@ extension UsagePage {
         }
     }
 
+    static func heatmapFingerprint(_ raw: [String: Any]?, envId: String, accountId: String) -> String {
+        let locale = L10n.shared.currentLocale
+        guard let raw else { return "\(locale)|\(envId)|\(accountId)|empty" }
+        let summary = raw["summary"] as? [String: Any] ?? [:]
+        let endDate = (raw["end_date"] as? String) ?? ""
+        let slots = (raw["total_slots"] as? NSNumber)?.intValue ?? 0
+        let activeDays = (summary["active_days"] as? NSNumber)?.intValue ?? 0
+        let tok = Int(((summary["total_tokens"] as? NSNumber)?.doubleValue ?? 0).rounded())
+        let req = (summary["total_requests"] as? NSNumber)?.intValue ?? 0
+        let sec = Int(((summary["total_active_seconds"] as? NSNumber)?.doubleValue ?? 0).rounded())
+        return "\(locale)|\(envId)|\(accountId)|\(endDate)|\(slots)|\(activeDays)|\(tok)|\(req)|\(sec)"
+    }
+
+    func applyHeatmapIfNeeded(from value: [String: Any]?, envId: String, accountId: String) {
+        let rawHeatmap = (value?["activity_heatmap"] as? [String: Any])
+            ?? (value?["activityHeatmap"] as? [String: Any])
+            ?? app.cachedActivityHeatmap(environmentId: envId, accountId: accountId)
+        let key = Self.heatmapFingerprint(rawHeatmap, envId: envId, accountId: accountId)
+        guard key != renderedHeatmapKey || activityHeatmapCard.store.isSkeleton else { return }
+        renderedHeatmapKey = key
+        activityHeatmapCard.apply(heatmap: rawHeatmap)
+        activityHeatmapCard.refreshLocalization()
+    }
+
     func clearDisplayedUsageState(resetIdentity: Bool) {
         if resetIdentity {
             latestReport = [:]
             latestReportIdentity = nil
             renderedSnapshotKey = ""
+            renderedHeatmapKey = ""
             historicalEnvNoticeBox.isHidden = true
         }
+        activityHeatmapCard.apply(heatmap: nil)
+        renderedHeatmapKey = ""
         for label in [totalTokensMetric, usdMetric, cacheRateMetric] { label.stringValue = "—" }
         Self.applyRequestsMetricValue(requestsMetric, requests: nil)
         Self.applySpeedMetricValue(speedMetric, tps: nil)
@@ -323,6 +350,9 @@ extension UsagePage {
         }
         let rawHasEffortFlag = (value["hasThinkingEffortVariants"] as? Bool) ?? (value["has_thinking_effort_variants"] as? Bool)
         let snapshotKey = "\(value["snapshotId"] ?? ""):\(period)\(customRangeKey):\(expectedEnv):\(expectedAcc):\(summary["availability"] ?? ""):\(summary["failedDatabasesCount"] ?? 0):\(summary["skippedLargeRecords"] ?? 0):\(summary["unknownTimeRecords"] ?? 0):\(total):\(rawTpsKey):\(speedCountKey):\(speedOutKey):\(rawHasEffortFlag ?? false):\(envFingerprint)"
+        if !isUnavailable {
+            self.applyHeatmapIfNeeded(from: value, envId: expectedEnv, accountId: expectedAcc)
+        }
         if !snapshotKey.hasPrefix(":") && snapshotKey == self.renderedSnapshotKey {
             self.syncExportButtonState(for: period, environmentId: expectedEnv, accountId: expectedAcc)
             return

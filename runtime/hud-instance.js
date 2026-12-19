@@ -1,5 +1,6 @@
 import { formatTurnDurationCompact } from './hud-metric-format.js';
 import { hudText, normalizeHudLocale } from './hud-i18n.js';
+import { normalizeHudLayoutMode, hudLayoutPlaceAndVerify } from './hud-layout-mode.js';
 import {
   parseCssColor,
   computeContrastRatio,
@@ -84,6 +85,14 @@ export class HudInstance {
     this.isSubpane = Boolean(options.isSubpane || this.paneKind !== 'main');
     this.locale = normalizeHudLocale(options.locale || options.languageMode || 'zh-Hans');
     this.languageMode = this.locale === 'zh-Hans' ? 'zh' : this.locale;
+    this.requestedLayoutMode = normalizeHudLayoutMode(options.layoutMode);
+    this.effectiveLayoutMode = this.requestedLayoutMode;
+    this.layoutFallbackReason = null;
+    this.embeddedToolbar = null;
+    this.embeddedMaxWidth = 0;
+    this.embeddedFailureState = null;
+    this.lastObservedComposerWidth = -1;
+    this.lastObservedToolbarWidth = -1;
     this.onBridgeEvent = typeof options.onBridgeEvent === 'function' ? options.onBridgeEvent : null;
     this.onPopoverOpen = typeof options.onPopoverOpen === 'function' ? options.onPopoverOpen : null;
     this.allocateRevision = typeof options.allocateRevision === 'function' ? options.allocateRevision : null;
@@ -645,6 +654,35 @@ export class HudInstance {
     hudInstanceCleanupListeners(this);
   }
 
+  setLayoutMode(mode) {
+    const next = normalizeHudLayoutMode(mode, this.requestedLayoutMode);
+    const changed = this.requestedLayoutMode !== next;
+    this.requestedLayoutMode = next;
+    this.embeddedFailureState = null;
+    if (this.host && this.targetComposer && this.targetComposer.isConnected) {
+      hudLayoutPlaceAndVerify(this, this.targetComposer, { forceRetry: true });
+      this.rebindResizeObserver(this.targetComposer);
+      const width = this.syncHorizontalBounds(this.targetComposer);
+      this.syncVerticalCentering(true);
+      if (width > 0) this.handleContainerResize(width);
+      if (this.activePopoverId) this.repositionActivePopover(true);
+    } else if (changed) {
+      this.effectiveLayoutMode = next;
+      this.layoutFallbackReason = null;
+      this.embeddedToolbar = null;
+      this.embeddedMaxWidth = 0;
+    }
+    return this.layoutState();
+  }
+
+  layoutState() {
+    return {
+      requestedLayoutMode: this.requestedLayoutMode,
+      effectiveLayoutMode: this.effectiveLayoutMode,
+      fallbackReason: this.layoutFallbackReason,
+    };
+  }
+
   dispose() {
     if (this.currentConvId) {
       this.emitBridgeEvent('SESSION_DETACHED');
@@ -657,6 +695,12 @@ export class HudInstance {
     this.shadow = null;
     this.resetDomCache();
     this.targetComposer = null;
+    this.embeddedToolbar = null;
+    this.embeddedMaxWidth = 0;
+    this.embeddedFailureState = null;
+    this.lastObservedComposerWidth = -1;
+    this.lastObservedToolbarWidth = -1;
+    this.layoutFallbackReason = null;
     this.hostMountedInDom = false;
     this.lastThemeSig = '';
     this.lastReconcileWidth = -1;

@@ -633,6 +633,8 @@ extension Assistant {
         var merged = LiveStatus(raw)
         if raw["translationEnabled"] == nil { merged.translationEnabled = previous.translationEnabled }
         if raw["hudEnabled"] == nil { merged.hudEnabled = previous.hudEnabled }
+        if raw["hudLayoutMode"] == nil { merged.hudLayoutMode = previous.hudLayoutMode }
+        if raw["markdownPolishEnabled"] == nil { merged.markdownPolishEnabled = previous.markdownPolishEnabled }
         if raw["activeAccountEmail"] == nil { merged.activeAccountEmail = previous.activeAccountEmail }
         if raw["activeFiveHourQuota"] == nil { merged.activeFiveHourQuota = previous.activeFiveHourQuota }
         if raw["activeSubscriptionTier"] == nil { merged.activeSubscriptionTier = previous.activeSubscriptionTier }
@@ -661,9 +663,27 @@ extension Assistant {
         if let hudTarget = pendingHudTarget {
             merged.hudEnabled = hudTarget
         }
+        if let layoutTarget = pendingHudLayoutTarget {
+            merged.hudLayoutMode = layoutTarget
+        }
+        if let mdTarget = pendingMarkdownPolishTarget {
+            merged.markdownPolishEnabled = mdTarget
+        }
         if pendingHudTarget == nil, let authoritative = raw["hudEnabled"] as? Bool,
            let configuration, configuration.value.hudEnabled != authoritative {
             configuration.value.hudEnabled = authoritative
+            scheduleConfigurationSave()
+        }
+        if pendingHudLayoutTarget == nil,
+           let authoritativeLayout = merged.hudLayoutMode,
+           let configuration, configuration.value.hudLayoutMode != authoritativeLayout {
+            configuration.value.hudLayoutMode = authoritativeLayout
+            scheduleConfigurationSave()
+        }
+        if pendingMarkdownPolishTarget == nil,
+           let authoritativeMd = raw["markdownPolishEnabled"] as? Bool,
+           let configuration, configuration.value.markdownPolishEnabled != authoritativeMd {
+            configuration.value.markdownPolishEnabled = authoritativeMd
             scheduleConfigurationSave()
         }
         return merged

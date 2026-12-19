@@ -45,6 +45,7 @@ final class MenuPanelController: NSViewController {
     let trendCoverageLabel = text("", size: 10.5, color: Design.secondary)
     let chartDimensionToggle: MenuSegmentedTabsView
     let trendChart = MenuTrendChartView()
+    let activityHeatmapCard = InsightsActivityHeatmapCardView(style: .compactMenu)
     let modelsHeaderCountLabel = text("", size: 11, color: Design.secondary)
     let modelsListStack = NSStackView()
     var modelRowViewsByName: [String: MenuModelUsageItemView] = [:]
@@ -154,6 +155,7 @@ final class MenuPanelController: NSViewController {
     var showAllModels: Bool = false
     var expandedAccountIds: Set<String> = []
     var renderedUsageSnapshotKey = ""
+    var renderedUsageHeatmapKey = ""
     var renderedUsageModelKey = ""
     var renderedQuotaTabKey = ""
     var lastMeasuredContentFingerprint = ""
@@ -577,7 +579,7 @@ final class MenuPanelController: NSViewController {
         usageFooterLabel.alignment = .right
         usageFooterLabel.textColor = Design.secondary
 
-        for section in [periodSelector, usageScopeLabel, row1, row2, trendCard, modelsCard, usageFooterLabel] {
+        for section in [periodSelector, usageScopeLabel, row1, row2, trendCard, activityHeatmapCard, modelsCard, usageFooterLabel] {
             usageRoot.addArrangedSubview(section)
             fillWidth(section, in: usageRoot)
         }

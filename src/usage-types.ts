@@ -194,6 +194,42 @@ export interface TokenUsagePeriod {
   environment_breakdown?: EnvironmentShareBreakdown;
 }
 
+export interface ActivityHeatmapDay {
+  date: string;
+  tokens: number;
+  requests: number;
+  active_seconds: number;
+}
+
+export interface ActivityHeatmapPeak {
+  date: string;
+  value: number;
+}
+
+export interface ActivityHeatmapData {
+  weeks: number;
+  start_date: string;
+  end_date: string;
+  total_slots: number;
+  timezone_offset_min: number;
+  has_data: boolean;
+  days: ActivityHeatmapDay[];
+  summary: {
+    active_days: number;
+    longest_streak_days: number;
+    current_streak_days: number;
+    total_tokens: number;
+    total_requests: number;
+    total_active_seconds: number;
+    peak_tokens: ActivityHeatmapPeak | null;
+    peak_requests: ActivityHeatmapPeak | null;
+    peak_active_seconds: ActivityHeatmapPeak | null;
+    p95_tokens: number;
+    p95_requests: number;
+    p95_active_seconds: number;
+  };
+}
+
 export interface TokenUsageSummary {
   today: TokenUsagePeriod;
   last_7_days: TokenUsagePeriod;
@@ -205,6 +241,7 @@ export interface TokenUsageSummary {
   custom_hourly?: HourlyTokenUsage[];
   daily_trends: DailyTokenUsage[];
   today_hourly: HourlyTokenUsage[];
+  activity_heatmap?: ActivityHeatmapData;
   databases_scanned: number;
   databases_discovered?: number;
   scan_scope_description?: string;

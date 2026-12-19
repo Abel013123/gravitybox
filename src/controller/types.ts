@@ -71,6 +71,17 @@ export type LocalizationState =
 
 export type HudState = 'active' | 'idle' | 'disabled';
 
+export type HudLayoutMode = 'embedded' | 'docked' | 'capsule';
+
+export function normalizeHudLayoutModeValue(value: unknown, fallback: HudLayoutMode = 'capsule'): HudLayoutMode {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.trim().toLowerCase();
+  if (cleaned === 'embedded' || cleaned === 'docked' || cleaned === 'capsule') {
+    return cleaned;
+  }
+  return fallback;
+}
+
 export type AssistantStatus = {
   schema: 1;
   mode: string;
@@ -95,6 +106,8 @@ export type AssistantStatus = {
   pid: number;
   translationEnabled?: boolean;
   hudEnabled?: boolean;
+  hudLayoutMode?: HudLayoutMode;
+  markdownPolishEnabled?: boolean;
   unverifiedVersion?: boolean;
   newStringsCount?: number;
   pendingListPath?: string;

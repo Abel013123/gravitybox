@@ -211,6 +211,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
     var accountSwitchInFlight = false
     var menuTracking = false
     var cachedUsageReportsByPeriod: [String: [String: Any]] = [:]
+    var cachedActivityHeatmapByScope: [String: [String: Any]] = [:]
     var usageLastFetchTimeByPeriod: [String: Date] = [:]
     var usageLastSuccessAtByPeriod: [String: Date] = [:]
     var usageNextRetryAtByPeriod: [String: Date] = [:]
@@ -239,6 +240,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
     var languageCommandGeneration = 0
     var pendingHudTarget: Bool?
     var hudCommandGeneration = 0
+    var pendingHudLayoutTarget: String?
+    var hudLayoutCommandGeneration = 0
+    var pendingMarkdownPolishTarget: Bool?
+    var markdownPolishCommandGeneration = 0
     var pendingTranslationTarget: Bool?
     var translationCommandGeneration = 0
     var pendingLocalizedRebuildAfterMaintenance = false

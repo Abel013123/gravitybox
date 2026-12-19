@@ -31,6 +31,7 @@ import {
     handleQueryAnnualReportOp,
     handleQueryInsightsOp,
 } from './usage/worker-insights-query.js';
+import { buildEmptyActivityHeatmap } from './usage/worker-heatmap-query.js';
 import {
     handleAggregateOp,
     handleBackfillIndexStepOp,
@@ -111,7 +112,14 @@ function runRequest(payload: UsageLedgerWorkerRequestPayload): unknown {
         if (operation === 'count') return getLegacyEvents().length;
         if (operation === 'locks' || operation === 'receipts' || operation === 'local-source-receipts') return {};
         if (operation === 'load-quota-snapshots') return [];
-        if (operation === 'query-insights') return new InsightsAccumulator((options ?? {}) as InsightsQueryOptions, []).finalize();
+        if (operation === 'query-insights') {
+            const opts = (options ?? {}) as InsightsQueryOptions;
+            const nowMs = typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs) && opts.nowMs > 0 ? opts.nowMs : Date.now();
+            return {
+                ...new InsightsAccumulator(opts, []).finalize(),
+                activity_heatmap: buildEmptyActivityHeatmap(nowMs),
+            };
+        }
         if (operation === 'query-annual-report') return new AnnualReportAccumulator((options ?? {}) as AnnualReportQueryOptions).finalize();
         if (operation === 'ledger-state') return { exists: false, instanceId: null, maxSeq: 0, rateRevision: 0, eventsCount: 0, localSourceReceipts: {} };
         if (operation === 'version') return JSON.stringify([0, 0]);

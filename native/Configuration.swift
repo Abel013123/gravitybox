@@ -42,6 +42,8 @@ struct AppConfiguration: Codable {
     var navigationVersion: Int?
     var quotaRefreshMinutes = 0
     var hudEnabled = true
+    var hudLayoutMode = "capsule"
+    var markdownPolishEnabled = false
     var translationEnabled: Bool? = nil
     var autoPricingSyncEnabled = false
     var autoDictionarySyncEnabled = false
@@ -67,7 +69,7 @@ struct AppConfiguration: Codable {
     static let maxStarPromptVersions = 3
 
     enum CodingKeys: String, CodingKey {
-        case autoPricingSyncEnabled, autoDictionarySyncEnabled, hudEnabled, translationEnabled, quotaRefreshMinutes, schema, lastPage, navigationVersion, launchAntigravityOnStart, autoUpdateEnabled, lastCleanedVersion, accountsCollapsed, menuSelectedTab, menuUsagePeriod, menuUsageEnvironmentId, menuTrendMetric, applicationChannel, appLanguage, antigravityProxyMode, antigravityProxyManualUrl, antigravityProxyAuthRef, privacyMaskAccounts, starPromptDismissed, starPromptShownVersions
+        case autoPricingSyncEnabled, autoDictionarySyncEnabled, hudEnabled, hudLayoutMode, markdownPolishEnabled, translationEnabled, quotaRefreshMinutes, schema, lastPage, navigationVersion, launchAntigravityOnStart, autoUpdateEnabled, lastCleanedVersion, accountsCollapsed, menuSelectedTab, menuUsagePeriod, menuUsageEnvironmentId, menuTrendMetric, applicationChannel, appLanguage, antigravityProxyMode, antigravityProxyManualUrl, antigravityProxyAuthRef, privacyMaskAccounts, starPromptDismissed, starPromptShownVersions
     }
 
     init() {}
@@ -77,6 +79,13 @@ struct AppConfiguration: Codable {
         autoPricingSyncEnabled = (try? container.decode(Bool.self, forKey: .autoPricingSyncEnabled)) ?? false
         autoDictionarySyncEnabled = (try? container.decode(Bool.self, forKey: .autoDictionarySyncEnabled)) ?? false
         hudEnabled = (try? container.decode(Bool.self, forKey: .hudEnabled)) ?? true
+        if let rawHudLayout = try? container.decodeIfPresent(String.self, forKey: .hudLayoutMode) {
+            let trimmed = rawHudLayout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            hudLayoutMode = ["embedded", "docked", "capsule"].contains(trimmed) ? trimmed : "capsule"
+        } else {
+            hudLayoutMode = "capsule"
+        }
+        markdownPolishEnabled = (try? container.decode(Bool.self, forKey: .markdownPolishEnabled)) ?? false
         translationEnabled = try? container.decodeIfPresent(Bool.self, forKey: .translationEnabled)
         quotaRefreshMinutes = (try? container.decode(Int.self, forKey: .quotaRefreshMinutes)) ?? 0
         schema = (try? container.decode(Int.self, forKey: .schema)) ?? 2

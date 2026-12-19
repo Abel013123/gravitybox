@@ -15,6 +15,8 @@ struct LiveStatus {
     var upstreamLocale: String? = nil
     var translationEnabled: Bool? = nil
     var hudEnabled: Bool? = nil
+    var hudLayoutMode: String? = nil
+    var markdownPolishEnabled: Bool? = nil
     var appVersion = ""
     var entries = 0
     var windows = 0
@@ -57,6 +59,13 @@ struct LiveStatus {
         }
         translationEnabled = raw["translationEnabled"] as? Bool
         hudEnabled = raw["hudEnabled"] as? Bool
+        if let rawLayout = raw["hudLayoutMode"] as? String {
+            let cleaned = rawLayout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            hudLayoutMode = ["embedded", "docked", "capsule"].contains(cleaned) ? cleaned : nil
+        } else {
+            hudLayoutMode = nil
+        }
+        markdownPolishEnabled = raw["markdownPolishEnabled"] as? Bool
         appVersion = raw["appVersion"] as? String ?? ""
         entries = raw["entries"] as? Int ?? 0
         windows = raw["windows"] as? Int ?? 0

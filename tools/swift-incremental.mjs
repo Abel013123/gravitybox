@@ -12,6 +12,7 @@ const run = promisify(execFile);
 
 export const NATIVE_FRAMEWORKS = [
   'Cocoa',
+  'SwiftUI',
   'ServiceManagement',
   'Security',
   'ApplicationServices',

@@ -47,6 +47,8 @@ export interface BootstrapCliConfig {
   effectiveInitialSystemLocales: string[] | undefined;
   configuredChannel: unknown;
   configuredHudEnabled: unknown;
+  configuredHudLayoutMode: unknown;
+  configuredMarkdownPolishEnabled: unknown;
   configuredTranslationEnabled: unknown;
   configuredAppLanguage: unknown;
   configuredAutoPricingSync: unknown;
@@ -96,6 +98,8 @@ export async function loadBootstrapCliConfig(
 
   let configuredChannel: unknown;
   let configuredHudEnabled: unknown;
+  let configuredHudLayoutMode: unknown;
+  let configuredMarkdownPolishEnabled: unknown;
   let configuredTranslationEnabled: unknown;
   let configuredAppLanguage: unknown;
   let configuredAutoPricingSync: unknown;
@@ -105,6 +109,8 @@ export async function loadBootstrapCliConfig(
     const parsedCfg = JSON.parse(await readFile(join(stateDir, 'config.json'), 'utf8')) as Record<string, unknown>;
     configuredChannel = parsedCfg.applicationChannel;
     configuredHudEnabled = parsedCfg.hudEnabled;
+    configuredHudLayoutMode = parsedCfg.hudLayoutMode;
+    configuredMarkdownPolishEnabled = parsedCfg.markdownPolishEnabled;
     configuredTranslationEnabled = parsedCfg.translationEnabled;
     configuredAppLanguage = parsedCfg.appLanguage;
     configuredAutoPricingSync = parsedCfg.autoPricingSyncEnabled;
@@ -198,6 +204,8 @@ export async function loadBootstrapCliConfig(
       effectiveInitialSystemLocales,
       configuredChannel,
       configuredHudEnabled,
+      configuredHudLayoutMode,
+      configuredMarkdownPolishEnabled,
       configuredTranslationEnabled,
       configuredAppLanguage,
       configuredAutoPricingSync,

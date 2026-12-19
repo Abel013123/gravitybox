@@ -28,6 +28,7 @@ import {
 import {
   StaleExecutionContextError,
   type AssistantStatus,
+  type HudLayoutMode,
   type PageSession,
   type TranslateFn,
 } from './types.js';
@@ -42,6 +43,8 @@ export interface LocalizationCoordinatorDeps {
   getEffectiveHudLocale: () => string;
   isPaused: () => boolean;
   isHudEnabled: () => boolean;
+  getHudLayoutMode?: () => HudLayoutMode;
+  isMarkdownPolishEnabled?: () => boolean;
   isDormant: () => boolean;
   isStopped: () => boolean;
   isShortcutEnabled: () => boolean;
@@ -153,27 +156,21 @@ export class LocalizationCoordinator {
     const paused = this.deps.isPaused();
     const locale = this.deps.getLocale();
     const hudEnabled = this.deps.isHudEnabled();
+    const hudLayoutMode = this.deps.getHudLayoutMode?.() ?? 'capsule';
+    const markdownPolishEnabled = this.deps.isMarkdownPolishEnabled?.() === true;
     const dictionary = this.effectiveDictionary(session);
     const languageMode = paused ? 'en' : (locale === 'zh-Hans' ? 'zh' : locale);
     const fullTranslation = this.shouldUseFullTranslation(session);
     const conservative = !fullTranslation;
     const shellValidated = opts?.shellValidated === true;
     const normalizedPath = page.pathname === '/fixture' ? '/fixture' : '/';
-    const key = `engine:${page.origin}${normalizedPath}:${dictionary.version}:${conservative}:${hudEnabled}:${paused}:${effectiveHudLocale}:${shellValidated}:${this.runtimeId}`;
+    const key = `engine:${page.origin}${normalizedPath}:${dictionary.version}:${conservative}:${hudEnabled}:${hudLayoutMode}:${markdownPolishEnabled}:${paused}:${effectiveHudLocale}:${shellValidated}:${this.runtimeId}`;
     const cached = this.engineBootCache.get(key);
     if (cached) return cached;
     const source = `if(typeof window==='undefined'||window.self===window.top){delete globalThis.__GRAVITYBOX_ATTACH_DEEP_SCAN__;globalThis.__GRAVITYBOX_BOOT__=${JSON.stringify({
-      origin: page.origin,
-      path: normalizedPath,
-      dictionary,
-      conservative,
-      runtimeId: this.runtimeId,
-      shortcutEnabled: this.deps.isShortcutEnabled(),
-      hudEnabled,
-      translationEnabled: !paused,
-      languageMode,
-      locale: effectiveHudLocale,
-      shellValidated,
+      origin: page.origin, path: normalizedPath, dictionary, conservative, runtimeId: this.runtimeId,
+      shortcutEnabled: this.deps.isShortcutEnabled(), hudEnabled, hudLayoutMode, markdownPolishEnabled,
+      translationEnabled: !paused, languageMode, locale: effectiveHudLocale, shellValidated,
     })};\n${this.engine}\n}`;
     if (this.engineBootCache.size < 32) this.engineBootCache.set(key, source);
     return source;

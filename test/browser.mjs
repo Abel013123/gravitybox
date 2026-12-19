@@ -12,6 +12,7 @@ import { runInlineAndCatalogChecks } from './browser/inline-and-catalog.mjs';
 import { runSettingsAndVersionsChecks } from './browser/settings-and-versions.mjs';
 import { runHudLayoutChecks } from './browser/hud-layout.mjs';
 import { runHudIsolationChecks } from './browser/hud-isolation.mjs';
+import { runMdPolishAndHudModesChecks } from './browser/md-polish-and-hud-modes.mjs';
 import { runHudThemesChecks } from './browser/hud-themes.mjs';
 import { runModernVersionsChecks } from './browser/modern-versions.mjs';
 
@@ -50,6 +51,7 @@ const SUITES = [
     run: async (ctx) => {
       await runHudLayoutChecks(ctx);
       await runHudIsolationChecks(ctx);
+      await runMdPolishAndHudModesChecks(ctx);
     },
   },
   {

@@ -60,6 +60,7 @@ extension Assistant {
 
     func invalidateUsageReportCache() {
         cachedUsageReportsByPeriod.removeAll()
+        cachedActivityHeatmapByScope.removeAll()
         usageLastFetchTimeByPeriod.removeAll()
         usageLastSuccessAtByPeriod.removeAll()
         usageNextRetryAtByPeriod.removeAll()

@@ -718,6 +718,7 @@
     toggleLanguage(mode) { return auditAndCollector.toggleLanguage(mode); },
     getLanguageMode() { return languageMode; },
     setShortcutEnabled(enabled) { shortcutEnabled = options.path === '/fixture' && enabled === true; return { enabled: shortcutEnabled }; },
+    setMarkdownPolish(enabled) { options.markdownPolishEnabled = Boolean(enabled); return typeof applyMarkdownPolish === 'function' ? applyMarkdownPolish(Boolean(enabled)) : false; },
     draftState() { return engineComputeDraftState(); },
     maintenanceState() { return engineComputeMaintenanceState(); },
     collectUntranslated(opts = {}) { return auditAndCollector.collectUntranslated(opts); },
@@ -741,6 +742,7 @@
     },
     dispose(opts) {
       if (!opts?.keepHud) { try { globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.(); } catch {} }
+      if (!opts?.keepMdPolish) { try { globalThis.__GRAVITYBOX_MD_POLISH__?.remove?.(); } catch {} }
       auditAndCollector.clearAudit();
       active = false;
       scheduler.disposeScheduler();
@@ -773,6 +775,7 @@
 
   globalThis.__GRAVITYBOX_OBS_FOCUS_DISPOSE__?.();
   globalThis[KEY] = api;
+  if (typeof registerMarkdownPolishApi === 'function') { registerMarkdownPolishApi().apply(Boolean(options.markdownPolishEnabled)); }
   globalThis.__GRAVITYBOX_ATTACH_DEEP_SCAN__?.();
   globalThis.__GRAVITYBOX_ATTACH_HUD__?.();
   try {

@@ -3,6 +3,7 @@ import ServiceManagement
 
 final class PreferencesController: NSObject, NSTextFieldDelegate {
     static let refreshIntervals = [0, 5, 10, 15, 30, 60]
+    static let hudLayoutModes = ["embedded", "docked", "capsule"]
 
     unowned let app: Assistant
     var view: NSView!
@@ -12,6 +13,9 @@ final class PreferencesController: NSObject, NSTextFieldDelegate {
     weak var translationTitleField: NSTextField?
     weak var translationSubtitleField: NSTextField?
     let hudSwitch = DesignSwitch()
+    var hudLayoutSegment: DesignSegmentedControl!
+    weak var hudLayoutSubtitleField: NSTextField?
+    let markdownPolishSwitch = DesignSwitch()
     let proxyModePopup = DesignPopUpButton(frame: .zero, pullsDown: false)
     let proxySubtitleLabel = text("", size: 11, color: Design.secondary, wrap: true)
     var proxyRelaunchBtn: NSButton!
@@ -84,6 +88,29 @@ final class PreferencesController: NSObject, NSTextFieldDelegate {
         hudSwitch.state = app.effectiveHudEnabled() ? .on : .off
         hudSwitch.isEnabled = app.reachable
         hudSwitch.target = self; hudSwitch.action = #selector(toggleHud); hudSwitch.setAccessibilityLabel(L10n.t("settings.hud.title", fallback: "对话状态栏"))
+
+        hudLayoutSegment = DesignSegmentedControl(
+            labels: Self.hudLayoutLabels(),
+            trackingMode: .selectOne,
+            target: self,
+            action: #selector(hudLayoutChanged),
+            compact: true,
+            equalWidthSegments: false,
+            segmentHorizontalPadding: 14,
+            minSegmentWidth: 48
+        )
+        hudLayoutSegment.identifier = NSUserInterfaceItemIdentifier("settings-hud-layout-segment")
+        hudLayoutSegment.selectedSegment = Self.hudLayoutModes.firstIndex(of: app.effectiveHudLayoutMode()) ?? 2
+        hudLayoutSegment.isEnabled = app.reachable && app.effectiveHudEnabled()
+        hudLayoutSegment.setAccessibilityLabel(L10n.t("settings.hud_layout.title", fallback: "状态栏风格"))
+
+        markdownPolishSwitch.controlSize = .small
+        markdownPolishSwitch.identifier = NSUserInterfaceItemIdentifier("settings-markdown-polish-switch")
+        markdownPolishSwitch.state = app.effectiveMarkdownPolishEnabled() ? .on : .off
+        markdownPolishSwitch.isEnabled = app.reachable
+        markdownPolishSwitch.target = self
+        markdownPolishSwitch.action = #selector(toggleMarkdownPolish)
+        markdownPolishSwitch.setAccessibilityLabel(L10n.t("settings.md_polish.title", fallback: "Markdown 排版优化"))
 
         login.controlSize = .small
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -240,10 +267,27 @@ final class PreferencesController: NSObject, NSTextFieldDelegate {
         fillWidth(proxyRow, in: proxySection)
         fillWidth(proxyManualContainer, in: proxySection)
 
+        let hudLayoutRow = settingRow(
+            icon: "rectangle.inset.bottomleading.filled",
+            tint: Design.GlassIconTone.indigo.color,
+            title: L10n.t("settings.hud_layout.title", fallback: "状态栏风格"),
+            subtitle: hudLayoutSubtitleText(),
+            control: hudLayoutSegment
+        )
+        if let rowStack = hudLayoutRow as? NSStackView,
+           let captionsStack = rowStack.arrangedSubviews.dropFirst().first as? NSStackView,
+           captionsStack.arrangedSubviews.count > 1 {
+            hudLayoutSubtitleField = captionsStack.arrangedSubviews[1] as? NSTextField
+        }
+
         let enhanceGroup = vertical([
             translationRow,
             divider(),
             settingRow(icon: "dock.rectangle", tint: Design.GlassIconTone.indigo.color, title: L10n.t("settings.hud.title", fallback: "对话状态栏"), subtitle: L10n.t("settings.hud.subtitle", fallback: "在 Antigravity 输入框下方显示轮次、Token 与上下文"), control: hudSwitch),
+            divider(),
+            hudLayoutRow,
+            divider(),
+            settingRow(icon: "text.alignleft", tint: Design.GlassIconTone.teal.color, title: L10n.t("settings.md_polish.title", fallback: "Markdown 排版优化"), subtitle: L10n.t("settings.md_polish.subtitle", fallback: "通过隔离世界纯 CSS 优化聊天气泡内的正文、标题、代码与表格阅读体验"), control: markdownPolishSwitch),
             divider(),
             proxySection
         ], spacing: 12)

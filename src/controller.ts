@@ -6,12 +6,14 @@ import { normalizeLocale, translate } from './i18n.js';
 import type { LiveLanguageServerStatus, QuotaData } from './accounts.js';
 import {
   StaleExecutionContextError,
+  normalizeHudLayoutModeValue,
   type RemoteQuotaOverview,
   type RemoteSessionConnectionState,
   type RemoteSessionState,
   type ConnectedRemoteRpcTarget,
   type AssistantStatus,
   type ConnectionState,
+  type HudLayoutMode,
   type HudState,
   type LocalizationState,
   type PageSession,
@@ -31,6 +33,8 @@ import {
 import { wireControllerCoordinators, type ControllerOptions } from './controller/wire-deps.js';
 import {
   configureHudForHost,
+  configureHudLayoutForHost,
+  configureMarkdownPolishForHost,
   pauseForHost,
   resumeInternalForHost,
   setLocaleForHost,
@@ -44,6 +48,7 @@ export type {
   ConnectedRemoteRpcTarget,
   AssistantStatus,
   ConnectionState,
+  HudLayoutMode,
   HudState,
   LocalizationState,
   PageSession,
@@ -56,6 +61,8 @@ export class Controller {
   private configuredLanguage = 'zh-Hans';
   private hasTargetDictionary = true;
   private hudEnabled = true;
+  private hudLayoutMode: HudLayoutMode = 'capsule';
+  private markdownPolishEnabled = false;
   private controlChain: Promise<void> = Promise.resolve();
 
   private readonly sessions: CdpSessionManager;
@@ -67,7 +74,7 @@ export class Controller {
 
   private get observeOnly() { return this.paused && !this.hudEnabled; }
   private get hudOnly() { return this.paused && this.hudEnabled; }
-  private get dormant() { return this.observeOnly; }
+  private get dormant() { return this.observeOnly && !this.markdownPolishEnabled; }
 
   /** @internal 兼容测试直接检查/注入内部句柄 */
   public get pages() { return this.sessions.pages; }
@@ -119,10 +126,14 @@ export class Controller {
     this.hasTargetDictionary = options.hasTargetDictionary ?? (initialLocale !== 'en');
     this.paused = options.initiallyPaused === true || initialLocale === 'en' || !this.hasTargetDictionary;
     this.hudEnabled = options.hudEnabled !== false;
+    this.hudLayoutMode = normalizeHudLayoutModeValue(options.hudLayoutMode);
+    this.markdownPolishEnabled = options.markdownPolishEnabled === true;
 
     this.status = createInitialAssistantStatus({
       paused: this.paused,
       hudEnabled: this.hudEnabled,
+      hudLayoutMode: this.hudLayoutMode,
+      markdownPolishEnabled: this.markdownPolishEnabled,
       locale: this.effectiveStatusLocale(),
       configuredLanguage: this.configuredLanguage,
       hasTargetDictionary: this.hasTargetDictionary,
@@ -138,6 +149,8 @@ export class Controller {
       getEffectiveHudLocale: () => this.effectiveHudLocale(),
       isPaused: () => this.paused,
       isHudEnabled: () => this.hudEnabled,
+      getHudLayoutMode: () => this.hudLayoutMode,
+      isMarkdownPolishEnabled: () => this.markdownPolishEnabled,
       isObserveOnly: () => this.observeOnly,
       isDormant: () => this.dormant,
       boot: (url, session) => this.boot(url, session),
@@ -170,6 +183,10 @@ export class Controller {
       setHasTargetDictionary: v => { this.hasTargetDictionary = v; },
       getHudEnabled: () => this.hudEnabled,
       setHudEnabled: v => { this.hudEnabled = v; },
+      getHudLayoutMode: () => this.hudLayoutMode,
+      setHudLayoutMode: v => { this.hudLayoutMode = v; },
+      getMarkdownPolishEnabled: () => this.markdownPolishEnabled,
+      setMarkdownPolishEnabled: v => { this.markdownPolishEnabled = v; },
       effectiveHudLocale: () => this.effectiveHudLocale(),
       clearBootCaches: () => this.clearBootCaches(),
       transitionActiveSessionsToHudOnly: () => this.transitionActiveSessionsToHudOnly(),
@@ -185,9 +202,11 @@ export class Controller {
   }
 
   private boot(url: string, session?: PageSession): string {
-    if (this.hudOnly) return this.hud.bootHud(url, true);
+    const mdSuffix = this.markdownPolishEnabled ? `\n${this.hud.bootMarkdownPolish(true)}` : '';
+    if (this.observeOnly) return this.markdownPolishEnabled ? this.hud.bootMarkdownPolish(true) : '';
+    if (this.hudOnly) return `${this.hud.bootHud(url, true)}${mdSuffix}`;
     if (session?.upstreamNativeLocalized) {
-      return this.hudEnabled ? this.hud.bootHud(url, true) : '';
+      return this.hudEnabled ? `${this.hud.bootHud(url, true)}${mdSuffix}` : (this.markdownPolishEnabled ? this.hud.bootMarkdownPolish(true) : '');
     }
     const engineSource = this.localization.bootEngine(url, session, { shellValidated: false });
     if (!this.hudEnabled) return engineSource;
@@ -205,6 +224,8 @@ export class Controller {
       hasTargetDictionary: this.hasTargetDictionary,
       paused: this.paused,
       hudEnabled: this.hudEnabled,
+      hudLayoutMode: this.hudLayoutMode,
+      markdownPolishEnabled: this.markdownPolishEnabled,
       isVerified: this.localization.effectiveVerifiedStatus(),
       pages: [...this.sessions.pages.values()],
       sshSummary: this.getActiveSshWindowsSummary(),
@@ -352,6 +373,9 @@ export class Controller {
             }
           }
           await this.sessions.installObserveFocusListener(session);
+          if (this.markdownPolishEnabled && isValidExecutionContextId(session.contextId)) {
+            await this.hud.syncMarkdownPolishInSession(session, session.contextId, session.navigationGeneration ?? 0, true).catch(() => {});
+          }
           await this.probeSessionUpstreamLocale(session);
           session.upstreamNativeLocalized = false;
           session.languageMode = 'en';
@@ -375,20 +399,18 @@ export class Controller {
             session.languageMode = 'en';
             if (isValidExecutionContextId(session.contextId)) {
               const cleanupExpr = this.hudEnabled
-                ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))'
-                : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())';
-              await this.sessions.evaluateInIsolatedWorld(
-                session,
-                session.contextId,
-                session.navigationGeneration ?? 0,
-                cleanupExpr
-              ).catch(() => {});
+                ? (this.markdownPolishEnabled ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true,keepMdPolish:true}))' : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))')
+                : (this.markdownPolishEnabled ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepMdPolish:true}),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())' : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())');
+              await this.sessions.evaluateInIsolatedWorld(session, session.contextId, session.navigationGeneration ?? 0, cleanupExpr).catch(() => {});
             }
             await this.sessions.applyDocumentRegistration(session).catch(() => {});
             if (this.hudEnabled) {
               await this.hud.bootstrapHudOnlySession(session, frame);
             } else {
               await this.sessions.installObserveFocusListener(session);
+              if (this.markdownPolishEnabled && isValidExecutionContextId(session.contextId)) {
+                await this.hud.syncMarkdownPolishInSession(session, session.contextId, session.navigationGeneration ?? 0, true).catch(() => {});
+              }
             }
             if (!prevUpstreamNative || session.upstreamLocale !== prevUpstreamLocale) {
               this.publish();
@@ -430,12 +452,13 @@ export class Controller {
               session.upstreamNativeLocalized = true;
               session.languageMode = 'en';
               if (!this.hudEnabled && isValidExecutionContextId(session.contextId)) {
-                await this.sessions.evaluateInIsolatedWorld(
-                  session,
-                  session.contextId,
-                  session.navigationGeneration ?? 0,
-                  '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())'
-                ).catch(() => {});
+                const expr = this.markdownPolishEnabled
+                  ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepMdPolish:true}),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())'
+                  : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())';
+                await this.sessions.evaluateInIsolatedWorld(session, session.contextId, session.navigationGeneration ?? 0, expr).catch(() => {});
+                if (this.markdownPolishEnabled) {
+                  await this.hud.syncMarkdownPolishInSession(session, session.contextId, session.navigationGeneration ?? 0, true).catch(() => {});
+                }
               }
               await this.sessions.applyDocumentRegistration(session).catch(() => {});
               if (!this.hudEnabled) {
@@ -468,19 +491,17 @@ export class Controller {
             session.upstreamNativeLocalized = true;
             session.languageMode = 'en';
             const cleanupExpr = this.hudEnabled
-              ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))'
-              : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())';
-            await this.sessions.evaluateInIsolatedWorld(
-              session,
-              ready.contextId,
-              ready.navGeneration,
-              cleanupExpr
-            ).catch(() => {});
+              ? (this.markdownPolishEnabled ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true,keepMdPolish:true}))' : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))')
+              : (this.markdownPolishEnabled ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepMdPolish:true}),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())' : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.())');
+            await this.sessions.evaluateInIsolatedWorld(session, ready.contextId, ready.navGeneration, cleanupExpr).catch(() => {});
             await this.sessions.applyDocumentRegistration(session).catch(() => {});
             if (this.hudEnabled) {
               await this.hud.bootstrapHudOnlySession(session, frame);
             } else {
               await this.sessions.installObserveFocusListener(session);
+              if (this.markdownPolishEnabled) {
+                await this.hud.syncMarkdownPolishInSession(session, ready.contextId, ready.navGeneration, true).catch(() => {});
+              }
             }
             this.publish();
             return;
@@ -495,6 +516,9 @@ export class Controller {
             });
           } else {
             await this.hud.disableSessionHud(session, ready.contextId, ready.navGeneration);
+          }
+          if (this.markdownPolishEnabled) {
+            await this.hud.syncMarkdownPolishInSession(session, ready.contextId, ready.navGeneration, true).catch(() => {});
           }
           if (prevUpstreamNative !== (session.upstreamNativeLocalized === true) || prevUpstreamLocale !== session.upstreamLocale) {
             this.publish();
@@ -567,16 +591,17 @@ export class Controller {
               return;
             }
             try {
-              await this.sessions.evaluateInIsolatedWorld(
-                session,
-                hudContextId,
-                navGeneration,
-                '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))'
-              );
+              const disposeExpr = this.markdownPolishEnabled
+                ? '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true,keepMdPolish:true}))'
+                : '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel?.(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose?.({keepHud:true}))';
+              await this.sessions.evaluateInIsolatedWorld(session, hudContextId, navGeneration, disposeExpr);
               await this.hud.ensureMounted(session, hudContextId, navGeneration, {
                 locale: hudLocale,
                 standalone: true,
               });
+              if (this.markdownPolishEnabled) {
+                await this.hud.syncMarkdownPolishInSession(session, hudContextId, navGeneration, true).catch(() => {});
+              }
               session.languageMode = 'en';
               session.upstreamNativeLocalized = false;
               session.bootedConservative = undefined;
@@ -626,8 +651,14 @@ export class Controller {
     });
   }
 
-  public configureHud(enabled: boolean): Promise<void> {
-    return this.enqueueControl(() => configureHudForHost(this.lifecycleHost(), enabled));
+  public configureHud(enabled: boolean, layoutMode?: HudLayoutMode): Promise<void> {
+    return this.enqueueControl(() => configureHudForHost(this.lifecycleHost(), enabled, layoutMode));
+  }
+  public configureHudLayout(layoutMode: HudLayoutMode): Promise<void> {
+    return this.enqueueControl(() => configureHudLayoutForHost(this.lifecycleHost(), layoutMode));
+  }
+  public configureMarkdownPolish(enabled: boolean): Promise<void> {
+    return this.enqueueControl(() => configureMarkdownPolishForHost(this.lifecycleHost(), enabled));
   }
 
   // --- Localization delegations ---

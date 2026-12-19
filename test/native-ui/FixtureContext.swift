@@ -17,6 +17,8 @@ final class FixtureContext {
     var preflightState: String = "safe"
     var lastLanguageCommand: String? = nil
     var lastHudCommandEnabled: Bool? = nil
+    var lastHudLayoutMode: String? = nil
+    var lastMarkdownPolishEnabled: Bool? = nil
     let models: [[String: Any]]
     let todayHourly: [[String: Any]]
     let conservedTokens: Int
@@ -107,15 +109,60 @@ final class FixtureContext {
 
         self.window = nil
 
+        let buildFixtureHeatmapPayload: () -> [String: Any] = {
+            let cal = Calendar.current
+            let today = cal.startOfDay(for: Date())
+            let todayDow = max(0, min(6, cal.component(.weekday, from: today) - 1))
+            let hmTotalSlots = 52 * 7 + todayDow + 1
+            let hmStart = cal.date(byAdding: .day, value: -(hmTotalSlots - 1), to: today) ?? today
+            let fmtYmd: (Date) -> String = { d in
+                let c = cal.dateComponents([.year, .month, .day], from: d)
+                return String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
+            }
+            var hmDays: [[String: Any]] = []
+            for offset in [0, 1, 2, 3, 4, 8, 15, 22, 45, 90] {
+                if let d = cal.date(byAdding: .day, value: -offset, to: today) {
+                    let tok = offset == 2 ? 22_800_000 : (1_200_000 + (10 - min(9, offset)) * 380_000)
+                    let req = offset == 2 ? 68 : (18 + (offset % 7) * 5)
+                    let sec = offset == 2 ? 5_400 : (900 + (offset % 5) * 420)
+                    hmDays.append(["date": fmtYmd(d), "tokens": tok, "requests": req, "active_seconds": sec])
+                }
+            }
+            let peakDateStr = cal.date(byAdding: .day, value: -2, to: today).map(fmtYmd) ?? fmtYmd(today)
+            return [
+                "weeks": 53,
+                "start_date": fmtYmd(hmStart),
+                "end_date": fmtYmd(today),
+                "total_slots": hmTotalSlots,
+                "timezone_offset_min": TimeZone.current.secondsFromGMT() / 60,
+                "has_data": true,
+                "days": hmDays,
+                "summary": [
+                    "active_days": hmDays.count,
+                    "longest_streak_days": 5,
+                    "current_streak_days": 5,
+                    "total_tokens": 58_000_000,
+                    "total_requests": 320,
+                    "total_active_seconds": 19_200,
+                    "peak_tokens": ["date": peakDateStr, "value": 22_800_000],
+                    "peak_requests": ["date": peakDateStr, "value": 68],
+                    "peak_active_seconds": ["date": peakDateStr, "value": 5_400],
+                    "p95_tokens": 5_000_000,
+                    "p95_requests": 48,
+                    "p95_active_seconds": 3_200
+                ]
+            ]
+        }
+
         assistant.bridge.fixtureReply = { [unowned self] payload in
             switch payload["command"] as? String {
             case "status": return ["ok":true,"status":self.fixtureStatus,"tasks":[],"taskRevision":0]
             case "account_list": return ["ok":true,"activeId":self.activeId,"accounts":self.accounts,"pendingSwitch":false]
             case "auto_switch_get": return ["ok":true,"config":["enabled":false,"strategy":"priority","monitored_model":"all"]]
-            case "dashboard_summary": return ["ok":true,"accounts":self.accounts.first(where:{$0["id"] as? String == self.activeId})!.merging(["activeName":"Alex","activeEmail":"alex@example.invalid","activeTier":"PRO","liveAccountEmail":"alex@example.invalid","isLiveVerified":true]) { _, new in new },"usage":["todayTokens":conservedTokens,"totalTokens":3000000000,"estimatedUsd":conservedUsd,"allTimeEstimatedUsd":410.25,"requestCount":conservedRequests,"totalRequestCount":27175,"todayPricedModels":self.models.count,"todayUnpricedModels":0,"pricedModels":self.models.count,"unpricedModels":0,"databasesScanned":343,"databasesDiscovered":343,"availability":"complete"]]
+            case "dashboard_summary": return ["ok":true,"accounts":self.accounts.first(where:{$0["id"] as? String == self.activeId})!.merging(["activeName":"Alex","activeEmail":"alex@example.invalid","activeTier":"PRO","liveAccountEmail":"alex@example.invalid","isLiveVerified":true]) { _, new in new },"usage":["todayTokens":conservedTokens,"totalTokens":3000000000,"estimatedUsd":conservedUsd,"allTimeEstimatedUsd":410.25,"requestCount":conservedRequests,"totalRequestCount":27175,"todayPricedModels":self.models.count,"todayUnpricedModels":0,"pricedModels":self.models.count,"unpricedModels":0,"databasesScanned":343,"databasesDiscovered":343,"availability":"complete","activity_heatmap":buildFixtureHeatmapPayload()]]
             case "usage_summary":
                 let period = payload["period"] as? String ?? "today"
-                return ["ok":true,"period":period,"snapshotId":"fixture-snapshot","summary":self.totals,"byModel":self.models,"todayHourly":self.todayHourly,"dailyTrends":[]]
+                return ["ok":true,"period":period,"snapshotId":"fixture-snapshot","summary":self.totals,"byModel":self.models,"todayHourly":self.todayHourly,"dailyTrends":[],"activity_heatmap":buildFixtureHeatmapPayload()]
             case "usage_events":
                 let eventRows: [[String: Any]] = [
                     ["model": "gemini-3.8-flash-n", "timestamp_seconds": 1797227467, "input_tokens": 8290, "output_tokens": 374, "cached_tokens": 344104, "cache_write_tokens": 0],
@@ -450,10 +497,12 @@ final class FixtureContext {
                         ]
                     ]
                 ]
+                let activityHeatmapPayload = buildFixtureHeatmapPayload()
                 return [
                     "ok": true,
                     "report": [
                         "schema_version": 2,
+                        "activity_heatmap": activityHeatmapPayload,
                         "meta": [
                             "range": rangeId,
                             "actual_start_date": "2026-09-10",
@@ -597,6 +646,20 @@ final class FixtureContext {
                 let enabled = payload["enabled"] as? Bool ?? true
                 self.lastHudCommandEnabled = enabled
                 self.fixtureStatus["hudEnabled"] = enabled
+                if let layout = payload["layoutMode"] as? String {
+                    self.lastHudLayoutMode = layout
+                    self.fixtureStatus["hudLayoutMode"] = layout
+                }
+                return ["ok":true,"status":self.fixtureStatus]
+            case "hud_layout_set":
+                let layout = payload["layoutMode"] as? String ?? "capsule"
+                self.lastHudLayoutMode = layout
+                self.fixtureStatus["hudLayoutMode"] = layout
+                return ["ok":true,"status":self.fixtureStatus]
+            case "markdown_polish_set":
+                let enabled = payload["enabled"] as? Bool ?? false
+                self.lastMarkdownPolishEnabled = enabled
+                self.fixtureStatus["markdownPolishEnabled"] = enabled
                 return ["ok":true,"status":self.fixtureStatus]
             default: return ["ok":true]
             }

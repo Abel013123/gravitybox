@@ -25,6 +25,7 @@ extension MenuPanelController {
     func panelWillOpen() {
         let _ = self.view
         trendChart.resetHoverState()
+        activityHeatmapCard.resetInteractionState()
         quotaPrivacyEyeButton.resetInteractionState()
         accountsPrivacyEyeButton.resetInteractionState()
         showHistoricalQuotaFallbackNotice = false
@@ -54,6 +55,7 @@ extension MenuPanelController {
         showHistoricalQuotaFallbackNotice = false
         usageEnvFallbackNotice = nil
         trendChart.stopAnimation()
+        activityHeatmapCard.resetInteractionState()
         quotaPrivacyEyeButton.resetInteractionState()
         accountsPrivacyEyeButton.resetInteractionState()
     }
@@ -64,6 +66,7 @@ extension MenuPanelController {
         selectedTab = clamped
         tabSelector.setSelected(clamped)
         trendChart.resetHoverState()
+        activityHeatmapCard.resetInteractionState()
         quotaPrivacyEyeButton.resetInteractionState()
         accountsPrivacyEyeButton.resetInteractionState()
         if persist, app.configuration?.value.menuSelectedTab != clamped {
@@ -79,6 +82,7 @@ extension MenuPanelController {
                 if syncedEnv != selectedEnvironmentId {
                     selectedEnvironmentId = syncedEnv
                     renderedUsageSnapshotKey = ""
+                    renderedUsageHeatmapKey = ""
                     renderedUsageModelKey = ""
                 }
             }
@@ -143,6 +147,7 @@ extension MenuPanelController {
         guard normalized != selectedEnvironmentId else { return }
         selectedEnvironmentId = normalized
         renderedUsageSnapshotKey = ""
+        renderedUsageHeatmapKey = ""
         renderedUsageModelKey = ""
         guard fetchAndSync else { return }
         performWithoutAnimation(updateSize: true, animateSize: app.isMenuPanelShown) {
@@ -598,7 +603,7 @@ extension MenuPanelController {
     func updatePreferredPanelSize(force: Bool = false, animate: Bool? = nil) {
         guard isViewLoaded else { return }
         let activeScreen = resolvedActiveScreen()
-        let screenMax = (activeScreen?.visibleFrame.height ?? 820) - 48
+        let screenMax = (activeScreen?.visibleFrame.height ?? 860) - 48
         let tabFingerprint: String
         switch selectedTab {
         case 0:
@@ -652,7 +657,7 @@ extension MenuPanelController {
         let contentHeight = ceil(activeRoot.fittingSize.height) + bannerHeight + 20 // 10pt top + 10pt bottom inset
         let chromeHeight: CGFloat = 86 + 42 // header (86pt) + footer (42pt)
         let rawTotal = chromeHeight + contentHeight
-        let targetHeight = min(max(300, rawTotal), min(686, screenMax))
+        let targetHeight = min(max(300, rawTotal), min(810, screenMax))
         let newSize = NSSize(width: Self.panelWidth, height: targetHeight)
         measuredPanelSize = newSize
         let hostedInFloatingPanel = (app.menuPanel != nil && view.window === app.menuPanel)

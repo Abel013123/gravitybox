@@ -1,4 +1,5 @@
 import { bt } from '../../i18n.js';
+import { normalizeHudLayoutModeValue } from '../../controller/types.js';
 import {
   proxyUrlHasCredentials,
   redactProxyUrl,
@@ -41,8 +42,35 @@ export async function handleSystemWriteCommand(
 
   if (command === 'hud_set') {
     const nextHud = parsed.enabled !== false;
-    await ctx.saveRuntimePreferences({ hudEnabled: nextHud });
-    await ctx.controller.configureHud(nextHud);
+    const nextLayout =
+      typeof parsed.layoutMode === 'string' ? normalizeHudLayoutModeValue(parsed.layoutMode) : undefined;
+    await ctx.saveRuntimePreferences({
+      hudEnabled: nextHud,
+      ...(nextLayout ? { hudLayoutMode: nextLayout } : {}),
+    });
+    await ctx.controller.configureHud(nextHud, nextLayout);
+    await ctx.awaitWriteChain();
+    reply({ ok: true, status: ctx.controller.snapshot() });
+    return 'replied';
+  }
+
+  if (command === 'hud_layout_set') {
+    const rawMode = typeof parsed.layoutMode === 'string' ? parsed.layoutMode.trim().toLowerCase() : '';
+    if (rawMode !== 'embedded' && rawMode !== 'docked' && rawMode !== 'capsule') {
+      throw new Error('INVALID_HUD_LAYOUT_MODE: layoutMode must be embedded, docked, or capsule');
+    }
+    const nextLayout = normalizeHudLayoutModeValue(rawMode);
+    await ctx.saveRuntimePreferences({ hudLayoutMode: nextLayout });
+    await ctx.controller.configureHudLayout(nextLayout);
+    await ctx.awaitWriteChain();
+    reply({ ok: true, status: ctx.controller.snapshot() });
+    return 'replied';
+  }
+
+  if (command === 'markdown_polish_set') {
+    const nextEnabled = parsed.enabled === true;
+    await ctx.saveRuntimePreferences({ markdownPolishEnabled: nextEnabled });
+    await ctx.controller.configureMarkdownPolish(nextEnabled);
     await ctx.awaitWriteChain();
     reply({ ok: true, status: ctx.controller.snapshot() });
     return 'replied';

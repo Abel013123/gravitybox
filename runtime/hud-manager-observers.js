@@ -100,6 +100,17 @@ export function hudManagerAttachDomObservers(manager, hooks = {}) {
           continue;
         }
         if (m?.type === 'childList') {
+          const allHudNodes = (list) => {
+            if (!list || !list.length) return true;
+            for (let i = 0; i < list.length; i++) {
+              const n = list[i];
+              if (!n || n.nodeType !== 1 || !n.classList?.contains?.('__gravitybox_hud_host__')) return false;
+            }
+            return true;
+          };
+          if ((m.addedNodes?.length || m.removedNodes?.length) && allHudNodes(m.addedNodes) && allHudNodes(m.removedNodes)) {
+            continue;
+          }
           hasRelevant = true;
           if (!hasUrgent && childChecks < 32) {
             childChecks++;

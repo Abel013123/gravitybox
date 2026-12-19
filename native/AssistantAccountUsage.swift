@@ -11,15 +11,23 @@ extension Assistant {
               (raw["schema"] as? Int) == Self.uiBootstrapCacheSchemaVersion else { return }
         if let dash = raw["dashboardSummary"] as? [String: Any] {
             cachedDashboardBootstrapSummary = dash
-            if let usg = dash["usage"] as? [String: Any], let periodsMap = usg["periods"] as? [String: Any] {
-                for p in ["today", "7d", "30d", "all"] {
-                    if var item = periodsMap[p] as? [String: Any] {
-                        item.removeValue(forKey: "periods")
-                        cachedUsageReportsByPeriod[p] = item
-                        bootstrappedUsagePeriods.insert(p)
+            if let usg = dash["usage"] as? [String: Any] {
+                if let heatmap = (usg["activity_heatmap"] as? [String: Any]) ?? (usg["activityHeatmap"] as? [String: Any]) {
+                    storeActivityHeatmap(heatmap, environmentId: "all", accountId: "all")
+                }
+                if let periodsMap = usg["periods"] as? [String: Any] {
+                    for p in ["today", "7d", "30d", "all"] {
+                        if var item = periodsMap[p] as? [String: Any] {
+                            item.removeValue(forKey: "periods")
+                            cachedUsageReportsByPeriod[p] = item
+                            bootstrappedUsagePeriods.insert(p)
+                        }
                     }
                 }
             }
+        }
+        if let rawHeatmap = raw["activityHeatmap"] as? [String: Any] {
+            storeActivityHeatmap(rawHeatmap, environmentId: "all", accountId: "all")
         }
         if let accPayload = raw["accountsPayload"] as? [String: Any],
            let list = accPayload["accounts"] as? [[String: Any]] {
@@ -35,6 +43,9 @@ extension Assistant {
         }
         if let usageByPeriod = raw["usageByPeriod"] as? [String: [String: Any]] {
             for (p, var report) in usageByPeriod where ["today", "7d", "30d", "all"].contains(p) {
+                if let heatmap = (report["activity_heatmap"] as? [String: Any]) ?? (report["activityHeatmap"] as? [String: Any]) {
+                    storeActivityHeatmap(heatmap, environmentId: "all", accountId: "all")
+                }
                 report.removeValue(forKey: "periods")
                 cachedUsageReportsByPeriod[p] = report
                 bootstrappedUsagePeriods.insert(p)
@@ -159,6 +170,7 @@ extension Assistant {
         let dashSnap = cachedDashboardBootstrapSummary
         let accSnap = cachedAccountsBootstrapPayload
         let usageSnap = cachedUsageReportsByPeriod
+        let heatmapSnap = cachedActivityHeatmap(environmentId: "all", accountId: "all")
         let insightsSnap = cachedInsightsBootstrapReports
         let activeLocale = L10n.shared.currentLocale
         let activeInsightsKey = activeInsightsBootstrapCacheKey(locale: activeLocale)
@@ -179,6 +191,9 @@ extension Assistant {
             }
             if !validUsage.isEmpty {
                 doc["usageByPeriod"] = validUsage
+            }
+            if let heatmapSnap, JSONSerialization.isValidJSONObject(heatmapSnap) {
+                doc["activityHeatmap"] = heatmapSnap
             }
             var existingDiskInsights: [String: [String: Any]]?
             if !shouldClearInsightsOnDisk,
@@ -212,6 +227,30 @@ extension Assistant {
         uiBootstrapSaveWorkItem = work
         uiBootstrapQueue.asyncAfter(deadline: .now() + 0.35, execute: work)
         #endif
+    }
+
+    static func activityHeatmapScopeKey(environmentId: String, accountId: String = "all") -> String {
+        let env = environmentId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let acc = accountId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "env=\(env.isEmpty ? "all" : env)|acc=\(acc.isEmpty ? "all" : acc)"
+    }
+
+    func cachedActivityHeatmap(environmentId: String, accountId: String = "all") -> [String: Any]? {
+        let key = Self.activityHeatmapScopeKey(environmentId: environmentId, accountId: accountId)
+        return cachedActivityHeatmapByScope[key]
+    }
+
+    func storeActivityHeatmap(_ raw: [String: Any]?, environmentId: String, accountId: String = "all") {
+        guard let raw, !raw.isEmpty else { return }
+        let key = Self.activityHeatmapScopeKey(environmentId: environmentId, accountId: accountId)
+        cachedActivityHeatmapByScope[key] = raw
+        if cachedActivityHeatmapByScope.count > 16 {
+            let defaultKey = Self.activityHeatmapScopeKey(environmentId: "all", accountId: "all")
+            for existing in cachedActivityHeatmapByScope.keys where existing != key && existing != defaultKey {
+                cachedActivityHeatmapByScope.removeValue(forKey: existing)
+                if cachedActivityHeatmapByScope.count <= 16 { break }
+            }
+        }
     }
 
     func ingestUsagePeriods(from rawPeriods: [String: Any]?, fetchedAt: Date) {
@@ -334,6 +373,9 @@ extension Assistant {
                 self.usageRemoteSyncRevisionByPeriod[cacheKey] = self.statusValue.remoteSyncRevision
                 if isDefaultAllFilter, let periodsMap = value["periods"] as? [String: Any] {
                     self.ingestUsagePeriods(from: periodsMap, fetchedAt: fetchedAt)
+                }
+                if let heatmap = (value["activity_heatmap"] as? [String: Any]) ?? (value["activityHeatmap"] as? [String: Any]) {
+                    self.storeActivityHeatmap(heatmap, environmentId: resolvedEnv, accountId: resolvedAcc)
                 }
                 var cleanValue = value
                 cleanValue.removeValue(forKey: "periods")

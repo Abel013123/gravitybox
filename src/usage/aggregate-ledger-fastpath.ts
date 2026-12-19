@@ -614,6 +614,7 @@ export function runCustomRangeFastPath(ctx: CustomRangeFastPathParams): TokenUsa
         ...(customHourlyEnabled && customHourly ? { custom_hourly: finalizeHourlyTrendBuckets(customHourly.values()) } : {}),
         daily_trends: cachedBase.daily_trends,
         today_hourly: cachedBase.today_hourly,
+        ...(cachedBase.activity_heatmap ? { activity_heatmap: cachedBase.activity_heatmap } : {}),
         available_accounts: cachedBase.available_accounts,
         selected_account_id: selectedAccountId,
         available_environments: cachedBase.available_environments,

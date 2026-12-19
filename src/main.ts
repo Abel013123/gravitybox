@@ -191,6 +191,8 @@ async function run() {
       configuredAppLanguage: config.configuredAppLanguage,
       configuredTranslationEnabled: config.configuredTranslationEnabled,
       configuredHudEnabled: config.configuredHudEnabled,
+      configuredHudLayoutMode: config.configuredHudLayoutMode,
+      configuredMarkdownPolishEnabled: config.configuredMarkdownPolishEnabled,
       configuredAutoDictionarySync: config.configuredAutoDictionarySync,
       getController: () => controllerHandle,
       awaitWriteChain: async () => {

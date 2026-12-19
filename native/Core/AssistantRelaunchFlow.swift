@@ -187,6 +187,87 @@ extension Assistant {
     @objc func toggleHud() {
         setHudEnabled(!effectiveHudEnabled())
     }
+
+    func effectiveHudLayoutMode() -> String {
+        if let pending = pendingHudLayoutTarget { return pending }
+        if let live = statusValue.hudLayoutMode, ["embedded", "docked", "capsule"].contains(live) { return live }
+        let saved = configuration?.value.hudLayoutMode ?? "capsule"
+        return ["embedded", "docked", "capsule"].contains(saved) ? saved : "capsule"
+    }
+
+    func setHudLayoutMode(_ mode: String) {
+        let normalized = mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard ["embedded", "docked", "capsule"].contains(normalized) else { return }
+        let previousStatus = statusValue
+        let previousConfig = configuration.value.hudLayoutMode
+        hudLayoutCommandGeneration += 1
+        let commandGen = hudLayoutCommandGeneration
+        pendingHudLayoutTarget = normalized
+        statusValue.hudLayoutMode = normalized
+        configuration.value.hudLayoutMode = normalized
+        try? configuration.save()
+        updateViews()
+        bridge.send(["command": "hud_layout_set", "layoutMode": normalized]) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, commandGen == self.hudLayoutCommandGeneration else { return }
+                self.pendingHudLayoutTarget = nil
+                switch result {
+                case .success(let value):
+                    if let raw = value["status"] as? [String: Any] {
+                        self.reachable = true
+                        self.recoveryAttempts = 0
+                        self.statusValue = self.mergeStatusSnapshot(raw, previous: self.statusValue)
+                    }
+                    self.updateViews()
+                case .failure(let error):
+                    self.statusValue.hudLayoutMode = previousStatus.hudLayoutMode
+                    self.configuration.value.hudLayoutMode = previousConfig
+                    try? self.configuration.save()
+                    self.updateViews()
+                    self.showMessage(error.localizedDescription, error: true)
+                }
+            }
+        }
+    }
+
+    func effectiveMarkdownPolishEnabled() -> Bool {
+        if let pending = pendingMarkdownPolishTarget { return pending }
+        if let live = statusValue.markdownPolishEnabled { return live }
+        return configuration?.value.markdownPolishEnabled ?? false
+    }
+
+    func setMarkdownPolishEnabled(_ enable: Bool) {
+        let previousStatus = statusValue
+        let previousConfig = configuration.value.markdownPolishEnabled
+        markdownPolishCommandGeneration += 1
+        let commandGen = markdownPolishCommandGeneration
+        pendingMarkdownPolishTarget = enable
+        statusValue.markdownPolishEnabled = enable
+        configuration.value.markdownPolishEnabled = enable
+        try? configuration.save()
+        updateViews()
+        bridge.send(["command": "markdown_polish_set", "enabled": enable]) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, commandGen == self.markdownPolishCommandGeneration else { return }
+                self.pendingMarkdownPolishTarget = nil
+                switch result {
+                case .success(let value):
+                    if let raw = value["status"] as? [String: Any] {
+                        self.reachable = true
+                        self.recoveryAttempts = 0
+                        self.statusValue = self.mergeStatusSnapshot(raw, previous: self.statusValue)
+                    }
+                    self.updateViews()
+                case .failure(let error):
+                    self.statusValue.markdownPolishEnabled = previousStatus.markdownPolishEnabled
+                    self.configuration.value.markdownPolishEnabled = previousConfig
+                    try? self.configuration.save()
+                    self.updateViews()
+                    self.showMessage(error.localizedDescription, error: true)
+                }
+            }
+        }
+    }
     var isSafeRelaunchInFlight: Bool {
         safeRelaunchInFlightIds.contains(ObjectIdentifier(self))
     }

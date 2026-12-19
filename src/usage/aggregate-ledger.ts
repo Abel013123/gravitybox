@@ -85,6 +85,10 @@ import {
     selectRateLockByKeyStmt,
 } from './ledger-storage.js';
 import { resolveActiveEventsSource } from './ledger-schema-v3.js';
+import {
+    createFallbackHeatmapAccumulator,
+    queryActivityHeatmapFromIndex,
+} from './worker-heatmap-query.js';
 
 /** Streams indexed ledger rows on the worker. No full-history array reaches the UI process. */
 export function aggregateLedger(db: DatabaseSync, options: AggregateOptions): TokenUsageSummary & {
@@ -458,6 +462,15 @@ export function aggregateLedger(db: DatabaseSync, options: AggregateOptions): To
     const sevenStartSeconds = seven.getTime() / 1000;
     const thirtyStartSeconds = thirty.getTime() / 1000;
     const tomorrowStartSeconds = tomorrow.getTime() / 1000;
+    const activeEventsSrc = resolveActiveEventsSource(db);
+    const canQueryHeatmapFromIndex = useColumnar || activeEventsSrc.isV3;
+    const fallbackHeatmap = canQueryHeatmapFromIndex
+        ? null
+        : createFallbackHeatmapAccumulator(now * 1000, {
+              accountId: selectedAccountId,
+              accountEmail: targetEmail,
+              environmentId: selectedEnvId,
+          });
 
     try {
         for (const rowItem of streamLedgerRows()) {
@@ -567,6 +580,23 @@ export function aggregateLedger(db: DatabaseSync, options: AggregateOptions): To
                 unknownTokens += event.total_tokens;
                 continue;
             }
+            if (fallbackHeatmap) {
+                fallbackHeatmap.add({
+                    timestamp: ts,
+                    total_tokens: event.total_tokens,
+                    account_id: event.account_id ?? '',
+                    account_email_lower: rowItem.accountEmailLower,
+                    env_kind: evEnv.kind,
+                    env_id: evEnv.id,
+                    trajectory_id: event.trajectory_id ?? null,
+                    db_file: event.db_file ?? '',
+                    source_id: event.source_id ?? '',
+                    turn_index: event.turn_index ?? null,
+                    turn_active_seconds: event.turn_active_seconds ?? null,
+                    ttft_seconds: event.ttft_seconds ?? null,
+                    streaming_duration_seconds: event.streaming_duration_seconds ?? null,
+                });
+            }
             if (inCustomRange && customDaily) {
                 addDailyTrendEvent(customDaily, rowItem.localDate, event);
                 if (customHourly) {
@@ -645,6 +675,18 @@ export function aggregateLedger(db: DatabaseSync, options: AggregateOptions): To
     fillCustomRangeTrendGaps(customRange, customDaily, customHourly, resolveLocalDateParts);
     const sortedDailyTrends = sortDailyUsageTrends(daily);
     const sortedTodayHourly = finalizeHourlyTrendBuckets(hourly.values());
+    const activityHeatmap = canQueryHeatmapFromIndex
+        ? queryActivityHeatmapFromIndex(
+              db,
+              {
+                  accountId: selectedAccountId,
+                  accountEmail: targetEmail,
+                  environmentId: selectedEnvId,
+              },
+              now * 1000,
+              liveFileSet
+          )
+        : fallbackHeatmap!.finalize();
     const availableAccountsList = [...accounts.values()];
     if (indexedCache && baseSummaryKey && !dryRunLocks) {
         indexedCache.baseSummaryCache.delete(baseSummaryKey);
@@ -660,6 +702,7 @@ export function aggregateLedger(db: DatabaseSync, options: AggregateOptions): To
             all_time: periods[3]!,
             daily_trends: sortedDailyTrends,
             today_hourly: sortedTodayHourly,
+            activity_heatmap: activityHeatmap,
             available_accounts: availableAccountsList,
             available_environments: availableEnvironments,
             offlineSshHosts,
@@ -708,6 +751,7 @@ export function aggregateLedger(db: DatabaseSync, options: AggregateOptions): To
         } : {}),
         daily_trends: sortedDailyTrends,
         today_hourly: sortedTodayHourly,
+        activity_heatmap: activityHeatmap,
         available_accounts: availableAccountsList,
         selected_account_id: accountId,
         available_environments: availableEnvironments,

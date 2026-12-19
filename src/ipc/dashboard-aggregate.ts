@@ -400,6 +400,9 @@ export async function buildDashboardAggregate(deps: DashboardAggregateDeps): Pro
               }
             : {}),
           ...(allPeriodsProjected ? { periods: allPeriodsProjected } : {}),
+          ...(summary.activity_heatmap
+            ? { activity_heatmap: summary.activity_heatmap, activityHeatmap: summary.activity_heatmap }
+            : {}),
         };
       } catch (error) {
         usageError = sanitizeErrorMessage(error);

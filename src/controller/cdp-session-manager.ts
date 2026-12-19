@@ -576,7 +576,7 @@ export class CdpSessionManager {
       if (!isValidExecutionContextId(ctxId)) throw new Error(this.deps.t('cdp.connection_closed'));
       await this.invokeIsolatedEvaluate(
         session.cdp,
-        '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose())',
+        '(globalThis.__GRAVITYBOX_PENDING_BOOT__?.cancel(),globalThis.__GRAVITYBOX_ENGINE_V1__?.dispose(),globalThis.__GRAVITYBOX_HUD_V1__?.dispose(),globalThis.__GRAVITYBOX_MD_POLISH__?.remove?.(),document.getElementById("gb-md-polish")?.remove())',
         ctxId
       );
     } catch {

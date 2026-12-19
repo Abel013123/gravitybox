@@ -6,7 +6,7 @@ import type { UsageStatsManager } from '../usage.js';
 import type { CacheMaintenance } from '../maintenance.js';
 import type { DictionaryStore } from '../dictionary.js';
 import type { DictionaryFeedManager } from '../dictionary-feed.js';
-import type { Controller, AssistantStatus, RemoteSessionState } from '../controller.js';
+import type { Controller, AssistantStatus, HudLayoutMode, RemoteSessionState } from '../controller.js';
 import type { RemoteUsageSyncCoordinator } from '../remote-usage-sync.js';
 import type { Tasks } from '../tasks.js';
 import type {
@@ -114,7 +114,14 @@ export interface IpcHandlerContext {
   buildPricingCatalogPayload: () => ReturnType<typeof buildPricingCatalogPayloadSnapshot>;
   startQuotaRefreshTask: (taskOptions?: { shouldContinue?: () => boolean }) => string;
   recommendationPreview: (config: unknown, cached: boolean) => Promise<RecommendationPreviewResult | null>;
-  saveRuntimePreferences: (patch: { language?: string; translationEnabled?: boolean; hudEnabled?: boolean; persistTranslationPreference?: boolean }) => Promise<void>;
+  saveRuntimePreferences: (patch: {
+    language?: string;
+    translationEnabled?: boolean;
+    hudEnabled?: boolean;
+    hudLayoutMode?: HudLayoutMode;
+    markdownPolishEnabled?: boolean;
+    persistTranslationPreference?: boolean;
+  }) => Promise<void>;
   applyLocalePreference: (requested: string, resolved: ReturnType<typeof resolveLocale>, options?: { persistTranslationPreference?: boolean }) => Promise<unknown>;
   ensureDictionaryReady: () => Promise<void>;
   ensureDictionaryFeedHydrated: () => Promise<void>;

@@ -1133,6 +1133,145 @@ extension FixtureContext {
             raceSheet.fetchAnnualReport(preserveSlideIndex: false)
             check(raceSheet.previewRequestSeq > prevPreviewSeq, "fetchAnnualReport must bump previewRequestSeq so in-flight preview SVGs from prior year cannot overwrite new year")
             check(raceSheet.reportSnapshotId == nil, "fetchAnnualReport without preserveSlideIndex must clear stale reportSnapshotId immediately")
+
+            // 8) Native SwiftUI Activity Heatmap moved to UsagePage (53w) + MenuPanel Quick-View Tab 0 (26w) & HUD Layout / Markdown Polish Settings
+            assistant.selectPage(3)
+            pump(0.05)
+            guard let insights = assistant.insightsPage else {
+                check(false, "Expected insightsPage to be initialized")
+                return
+            }
+            check(findViewById(insights.view, "insights-activity-heatmap-card") == nil && findViewById(insights.view, "usage-activity-heatmap-card") == nil, "Insights page must no longer mount activity heatmap after moving it to Usage")
+
+            assistant.selectPage(2)
+            pump(0.05)
+            guard let usagePage = assistant.usagePage else {
+                check(false, "Expected usagePage to be initialized")
+                return
+            }
+            usagePage.fetch(force: true)
+            pump(0.05)
+            let heatmapCard = usagePage.activityHeatmapCard
+            check(findViewById(usagePage.view, "usage-activity-heatmap-card") === heatmapCard, "Usage page must mount native SwiftUI activity heatmap card")
+            check(heatmapCard.store.snapshot.weeks == 53 && heatmapCard.store.snapshot.cells.count >= 365, "Usage activity heatmap must contain 52-53 weeks of cells (got \(heatmapCard.store.snapshot.cells.count))")
+            check(heatmapCard.store.snapshot.hasData && heatmapCard.store.snapshot.activeDays == 10 && heatmapCard.store.snapshot.longestStreakDays == 5, "Usage activity heatmap must parse active days and streak stats")
+
+            // Verify Menu Bar Quick-View popover Tab 0 (Usage) also mounts compact 26-week heatmap
+            let menuPanel = assistant.ensureMenuPanelController()
+            let _ = menuPanel.view
+            menuPanel.selectTab(0, persist: false)
+            menuPanel.syncFromAssistant(updateSize: true)
+            pump(0.05)
+            check(findViewById(menuPanel.view, "menu-activity-heatmap-card") === menuPanel.activityHeatmapCard, "MenuPanel Usage tab must mount compact activity heatmap card")
+            check(menuPanel.activityHeatmapCard.style == .compactMenu, "MenuPanel activity heatmap must use compactMenu style")
+            let menuDisplayed = menuPanel.activityHeatmapCard.store.displayedSnapshot
+            check(menuDisplayed.weeks == 32 && menuDisplayed.cells.count <= 32 * 7 && menuDisplayed.hasData && menuDisplayed.activeDays == 10 && menuDisplayed.longestStreakDays == 5, "MenuPanel compact heatmap must slice trailing 32 weeks and preserve recent stats (weeks=\(menuDisplayed.weeks), active=\(menuDisplayed.activeDays))")
+            func noTooltip(_ v: NSView) -> Bool {
+                if let t = v.toolTip, !t.isEmpty { return false }
+                return v.subviews.allSatisfy(noTooltip)
+            }
+            check(noTooltip(menuPanel.activityHeatmapCard), "MenuPanel activity heatmap must not attach static tooltips")
+
+            // Verify metric switching uses unified DesignSegmentedControl (same sliding capsule as Insight Detail)
+            window.contentView?.layoutSubtreeIfNeeded()
+            pump(0.03)
+            if let usagePicker = findViewById(heatmapCard, "usage-heatmap-metric-picker") as? DesignSegmentedControl {
+                check(usagePicker.segmentCount == 3, "Usage heatmap picker must have 3 metric segments")
+                check(usagePicker.selectedSegment == 0, "Usage heatmap picker must default to Tokens (segment 0)")
+                if let reqBtn = usagePicker.accessibilityChildren()?.dropFirst().first as? NSButton {
+                    reqBtn.performClick(nil)
+                    pump(0.03)
+                    check(heatmapCard.store.selectedMetric == .requests && usagePicker.selectedSegment == 1, "Clicking heatmap DesignSegmentedControl segment must update store metric")
+                }
+                heatmapCard.store.selectedMetric = .tokens
+                pump(0.03)
+                check(usagePicker.selectedSegment == 0, "Programmatic store metric reset must sync back to DesignSegmentedControl")
+                // Hovering a cell must not shift header/grid vertically when footer swaps to hover capsule
+                let pickerRectBeforeHover = usagePicker.convert(usagePicker.bounds, to: heatmapCard)
+                heatmapCard.store.hoveredCellIndex = 0
+                window.contentView?.layoutSubtreeIfNeeded()
+                pump(0.03)
+                let pickerRectDuringHover = usagePicker.convert(usagePicker.bounds, to: heatmapCard)
+                heatmapCard.store.hoveredCellIndex = nil
+                window.contentView?.layoutSubtreeIfNeeded()
+                check(abs(pickerRectBeforeHover.minY - pickerRectDuringHover.minY) < 0.5 && abs(pickerRectBeforeHover.minX - pickerRectDuringHover.minX) < 0.5, "Hovering a heatmap cell must not shift header/grid layout (before=\(pickerRectBeforeHover), during=\(pickerRectDuringHover))")
+            } else {
+                check(false, "Usage heatmap card must mount DesignSegmentedControl (usage-heatmap-metric-picker)")
+            }
+            menuPanel.view.layoutSubtreeIfNeeded()
+            pump(0.03)
+            if let menuPicker = findViewById(menuPanel.activityHeatmapCard, "menu-heatmap-metric-picker") as? DesignSegmentedControl {
+                check(menuPicker.segmentCount == 3, "MenuPanel heatmap picker must have 3 metric segments")
+                let menuPickerBefore = menuPicker.convert(menuPicker.bounds, to: menuPanel.activityHeatmapCard)
+                menuPanel.activityHeatmapCard.store.hoveredCellIndex = 0
+                menuPanel.view.layoutSubtreeIfNeeded()
+                pump(0.03)
+                let menuPickerDuring = menuPicker.convert(menuPicker.bounds, to: menuPanel.activityHeatmapCard)
+                menuPanel.activityHeatmapCard.store.hoveredCellIndex = nil
+                menuPanel.view.layoutSubtreeIfNeeded()
+                check(abs(menuPickerBefore.minY - menuPickerDuring.minY) < 0.5 && abs(menuPickerBefore.minX - menuPickerDuring.minX) < 0.5, "Hovering a compact MenuPanel heatmap cell must not shift layout (before=\(menuPickerBefore), during=\(menuPickerDuring))")
+            } else {
+                check(false, "MenuPanel heatmap card must mount DesignSegmentedControl (menu-heatmap-metric-picker)")
+            }
+
+            // Verify metric switching & outlier-resistant P95 bucketing
+            let normalCell = InsightsHeatmapDayCell(index: 0, column: 0, row: 0, dateKey: "2026-06-10", month: 6, dayOfMonth: 10, tokens: 2_500_000, requests: 24, activeSeconds: 1_500)
+            let outlierCell = InsightsHeatmapDayCell(index: 1, column: 0, row: 1, dateKey: "2026-06-11", month: 6, dayOfMonth: 11, tokens: 80_000_000, requests: 68, activeSeconds: 5_400)
+            let zeroCell = InsightsHeatmapDayCell(index: 2, column: 0, row: 2, dateKey: "2026-06-12", month: 6, dayOfMonth: 12, tokens: 0, requests: 0, activeSeconds: 0)
+            check(heatmapCard.store.snapshot.intensityLevel(for: zeroCell, metric: .tokens) == 0, "Zero activity day must map to intensity level 0")
+            check(heatmapCard.store.snapshot.intensityLevel(for: normalCell, metric: .tokens) >= 2, "Normal active day must remain clearly visible (>= level 2) despite extreme outlier")
+            check(heatmapCard.store.snapshot.intensityLevel(for: outlierCell, metric: .tokens) == 4, "Outlier day must saturate cleanly at level 4")
+            heatmapCard.store.selectedMetric = .requests
+            check(heatmapCard.store.snapshot.peakText(for: .requests).contains("68"), "Peak text must update for Requests metric")
+            heatmapCard.store.selectedMetric = .activeSeconds
+            check(heatmapCard.store.snapshot.peakText(for: .activeSeconds) == "1h 30m", "Peak text must format Active Duration cleanly")
+            heatmapCard.store.selectedMetric = .tokens
+
+            // Verify empty heatmap snapshot safety & 880pt width constraint in Light and Dark modes
+            let emptySnap = InsightsHeatmapSnapshot.parse(from: nil)
+            check(!emptySnap.hasData && emptySnap.activeDays == 0 && emptySnap.cells.count >= 365, "Empty heatmap payload must produce valid 53-week zero grid")
+            for appearanceName in [NSAppearance.Name.aqua, NSAppearance.Name.darkAqua] {
+                window.appearance = NSAppearance(named: appearanceName)
+                window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 880, height: 580)), display: true)
+                window.contentView?.layoutSubtreeIfNeeded()
+                let fitW = window.contentView?.fittingSize.width ?? 0
+                check(fitW <= 880, "Usage page with SwiftUI heatmap must stay <= 880pt width in \(appearanceName.rawValue) (got \(fitW))")
+            }
+
+            // Settings page: HUD Layout Mode (Embedded / Docked / Capsule) & Markdown Polish Toggle
+            assistant.selectPage(4)
+            pump(0.05)
+            guard let prefs = assistant.preferencesController else {
+                check(false, "Expected preferences page to be initialized")
+                return
+            }
+            check(prefs.hudLayoutSegment.segmentCount == 3, "HUD layout selector must expose 3 modes (Embedded/Docked/Capsule)")
+            prefs.hudLayoutSegment.selectedSegment = 0
+            prefs.hudLayoutChanged()
+            pump(0.05)
+            check(lastHudLayoutMode == "embedded" && assistant.effectiveHudLayoutMode() == "embedded", "Switching to Embedded must dispatch hud_layout_set=embedded")
+            prefs.hudLayoutSegment.selectedSegment = 1
+            prefs.hudLayoutChanged()
+            pump(0.05)
+            check(lastHudLayoutMode == "docked" && assistant.effectiveHudLayoutMode() == "docked", "Switching to Docked must dispatch hud_layout_set=docked")
+            prefs.hudLayoutSegment.selectedSegment = 2
+            prefs.hudLayoutChanged()
+            pump(0.05)
+            check(lastHudLayoutMode == "capsule" && assistant.effectiveHudLayoutMode() == "capsule", "Switching to Capsule must dispatch hud_layout_set=capsule")
+
+            prefs.markdownPolishSwitch.state = .on
+            prefs.toggleMarkdownPolish()
+            pump(0.05)
+            check(lastMarkdownPolishEnabled == true && assistant.effectiveMarkdownPolishEnabled() == true, "Enabling Markdown polish must dispatch markdown_polish_set=true")
+            prefs.markdownPolishSwitch.state = .off
+            prefs.toggleMarkdownPolish()
+            pump(0.05)
+            check(lastMarkdownPolishEnabled == false && assistant.effectiveMarkdownPolishEnabled() == false, "Disabling Markdown polish must dispatch markdown_polish_set=false")
+
+            // Restoring aqua appearance & default size
+            window.appearance = NSAppearance(named: .aqua)
+            window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1100, height: 760)), display: true)
+            window.contentView?.layoutSubtreeIfNeeded()
         }
     }
 }

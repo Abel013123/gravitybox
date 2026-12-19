@@ -37,6 +37,11 @@ import {
     preloadInsightsMetaFromIndex,
 } from './worker-insights-preload.js';
 import { streamInsightEventSamples } from './worker-insights-stream.js';
+import {
+    buildEmptyActivityHeatmap,
+    createFallbackHeatmapAccumulator,
+    queryActivityHeatmapFromIndex,
+} from './worker-heatmap-query.js';
 
 function isEmailConflictingInLedger(
     conn: DatabaseSync,
@@ -114,7 +119,11 @@ export function handleQueryInsightsOp(db: DatabaseSync, options: unknown) {
     const acc = withReadTransaction(db, () => {
         const txVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
         if (isUninitializedOrPartialDb(db, txVersion)) {
-            return { accumulator: new InsightsAccumulator({ ...queryOpts, nowMs }, []), scopeRollup: undefined };
+            return {
+                accumulator: new InsightsAccumulator({ ...queryOpts, nowMs }, []),
+                scopeRollup: undefined,
+                activityHeatmap: buildEmptyActivityHeatmap(nowMs),
+            };
         }
         if (txVersion !== 2 && txVersion !== 3) {
             throw Error(bt('ledger.err.unsupported_version'));
@@ -219,10 +228,18 @@ export function handleQueryInsightsOp(db: DatabaseSync, options: unknown) {
             !useIndex && Boolean(queryOpts.includeScopeRollup),
             asOfExclusiveSec,
         );
+        const fallbackHeatmap = !useIndex
+            ? createFallbackHeatmapAccumulator(nowMs, {
+                accountId: resolvedOpts.accountId,
+                accountEmail: resolvedOpts.accountEmail,
+                environmentId: resolvedOpts.environmentId,
+            })
+            : null;
         streamInsightEventSamples(
             db,
             sample => {
                 fallbackScope?.add(sample);
+                fallbackHeatmap?.add(sample);
                 accumulator.addEvent(sample);
             },
             useIndex
@@ -235,10 +252,21 @@ export function handleQueryInsightsOp(db: DatabaseSync, options: unknown) {
                 }
                 : { useIndex: false, endExclusiveSec: asOfExclusiveSec, orderBySessionGroup: true },
         );
+        const activityHeatmap = useIndex
+            ? queryActivityHeatmapFromIndex(
+                db,
+                {
+                    accountId: resolvedOpts.accountId,
+                    accountEmail: resolvedOpts.accountEmail,
+                    environmentId: resolvedOpts.environmentId,
+                },
+                nowMs,
+            )
+            : fallbackHeatmap!.finalize();
         const resolvedScopeRollup: LedgerScopeRollup | undefined = preloadResult?.scopeRollup ?? fallbackScope?.toRollup();
-        return { accumulator, scopeRollup: resolvedScopeRollup };
+        return { accumulator, scopeRollup: resolvedScopeRollup, activityHeatmap };
     });
-    const finalized = acc.accumulator.finalize();
+    const finalized = { ...acc.accumulator.finalize(), activity_heatmap: acc.activityHeatmap };
     if (acc.scopeRollup) {
         return { ...finalized, _scope_rollup: acc.scopeRollup };
     }

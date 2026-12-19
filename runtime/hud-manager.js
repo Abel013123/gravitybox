@@ -1,4 +1,5 @@
 import { normalizeHudLocale, HUD_I18N } from './hud-i18n.js';
+import { normalizeHudLayoutMode } from './hud-layout-mode.js';
 import { HUD_STYLES_CSS } from './hud-styles.js';
 import { HudInstance } from './hud-instance.js';
 import { computeUpwardPopoverPosition } from './hud-popover.js';
@@ -62,6 +63,7 @@ export class AntigravityHudManager {
     this.internalRouteExcluded = false;
     this.locale = normalizeHudLocale(options.locale || options.languageMode || 'zh-Hans');
     this.languageMode = this.locale === 'zh-Hans' ? 'zh' : this.locale;
+    this.layoutMode = normalizeHudLayoutMode(options.layoutMode);
     this.onBridgeEvent = typeof options.onBridgeEvent === 'function' ? options.onBridgeEvent : null;
   }
 
@@ -171,6 +173,15 @@ export class AntigravityHudManager {
     for (const instance of this.instances.values()) {
       instance.setLanguage(resolved);
     }
+  }
+
+  setLayoutMode(mode) {
+    const next = normalizeHudLayoutMode(mode, this.layoutMode);
+    this.layoutMode = next;
+    for (const instance of this.instances.values()) {
+      instance.setLayoutMode?.(next);
+    }
+    return this.layoutMode;
   }
 
   handleInstancePopoverOpen(originSlotId) {
@@ -356,6 +367,7 @@ export class AntigravityHudManager {
           paneKind,
           locale: this.locale,
           languageMode: this.languageMode,
+          layoutMode: this.layoutMode,
           onBridgeEvent: this.onBridgeEvent,
           onPopoverOpen: (origin) => this.handleInstancePopoverOpen(origin),
           allocateRevision: () => this.allocateSessionRevision(),
@@ -470,12 +482,20 @@ export class AntigravityHudManager {
   }
 
   state() {
+    const layouts = [];
+    for (const [slotId, inst] of this.instances.entries()) {
+      if (typeof inst.layoutState === 'function') {
+        layouts.push({ slotId, ...inst.layoutState() });
+      }
+    }
     return {
       active: this.active,
       enabled: this.enabled,
       instanceCount: this.instances.size,
       routeExcluded: this.routeExcluded,
       languageMode: this.languageMode,
+      layoutMode: this.layoutMode,
+      layouts,
     };
   }
 
@@ -520,7 +540,7 @@ export class AntigravityHudManager {
   if (typeof document === 'undefined') return;
   const ctx = resolveHudBootContext();
   if (!ctx.allowed) return;
-  const { boot, bootKey, standalone, initialEnabled, initialLang, runtimeIdSig } = ctx;
+  const { boot, bootKey, standalone, initialEnabled, initialLang, initialLayoutMode, runtimeIdSig } = ctx;
   const buildSig = typeof HUD_STYLES_CSS === 'string' && typeof HUD_I18N === 'object'
     ? `${runtimeIdSig}:${HUD_STYLES_CSS.length}:${Object.keys(HUD_I18N['zh-Hans'] || {}).length}`
     : runtimeIdSig;
@@ -530,6 +550,7 @@ export class AntigravityHudManager {
       if (!existingSig) globalThis.__GRAVITYBOX_HUD_V1__.__hudBuildSig = buildSig;
       globalThis.__GRAVITYBOX_HUD_V1__.setStandalone?.(standalone, boot);
       globalThis.__GRAVITYBOX_HUD_V1__.setLanguage?.(initialLang);
+      globalThis.__GRAVITYBOX_HUD_V1__.setLayoutMode?.(initialLayoutMode);
       globalThis.__GRAVITYBOX_HUD_V1__.setEnabled?.(initialEnabled);
       globalThis.__GRAVITYBOX_HUD_V1__.reconcileMounts?.();
       return;
@@ -541,6 +562,7 @@ export class AntigravityHudManager {
   const manager = new AntigravityHudManager({
     locale: initialLang,
     languageMode: initialLang === 'zh-Hans' ? 'zh' : initialLang,
+    layoutMode: initialLayoutMode,
     enabled: initialEnabled,
   });
   manager.start();
@@ -559,6 +581,7 @@ export class AntigravityHudManager {
     syncAllSessions: () => manager.syncAllSessions(),
     dispatchMetrics: (metrics) => manager.dispatchMetrics(metrics),
     setLanguage: (mode) => manager.setLanguage(mode),
+    setLayoutMode: (mode) => manager.setLayoutMode(mode),
     setEnabled: (enabled) => manager.setEnabled(enabled),
     setRouteExcluded: (excluded) => manager.setRouteExcluded(excluded),
     setStandalone: () => false,

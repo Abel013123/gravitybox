@@ -1,6 +1,7 @@
 import type {
   AssistantStatus,
   ConnectionState,
+  HudLayoutMode,
   HudState,
   LocalizationState,
   PageSession,
@@ -65,6 +66,8 @@ export function deriveOrthogonalStatusStates(input: {
 export function createInitialAssistantStatus(params: {
   paused: boolean;
   hudEnabled: boolean;
+  hudLayoutMode: HudLayoutMode;
+  markdownPolishEnabled: boolean;
   locale: string;
   configuredLanguage: string;
   hasTargetDictionary: boolean;
@@ -104,6 +107,8 @@ export function createInitialAssistantStatus(params: {
     menuHooked: false,
     translationEnabled: !params.paused,
     hudEnabled: params.hudEnabled,
+    hudLayoutMode: params.hudLayoutMode,
+    markdownPolishEnabled: params.markdownPolishEnabled,
     locale: params.locale,
     configuredLanguage: params.configuredLanguage,
   };
@@ -119,6 +124,8 @@ export function refreshStatusForPublish(params: {
   hasTargetDictionary: boolean;
   paused: boolean;
   hudEnabled: boolean;
+  hudLayoutMode: HudLayoutMode;
+  markdownPolishEnabled: boolean;
   isVerified: boolean;
   pages: PageSession[];
   sshSummary: { count: number; hosts: string[] };
@@ -150,6 +157,8 @@ export function refreshStatusForPublish(params: {
   status.hudState = orthogonal.hudState;
   status.translationEnabled = !paused;
   status.hudEnabled = hudEnabled;
+  status.hudLayoutMode = params.hudLayoutMode;
+  status.markdownPolishEnabled = params.markdownPolishEnabled;
   status.locale = params.effectiveLocale;
   status.configuredLanguage = params.configuredLanguage;
   status.windows = windowCount;

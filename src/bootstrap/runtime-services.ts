@@ -63,7 +63,7 @@ export async function createControllerAndRemoteRuntime(deps: {
     configuredPrivacyMaskAccounts,
   } = config;
   const { accountsManager, usageManager, isAutoQuotaRefreshEnabled, matchCachedAccountId, refreshCachedAccountIds, applyAccountSnapshotToUsageManager, probeLiveCached } = services;
-  const { store, initialLang, initialDictInfo, initiallyPaused, hudEnabled, getApplyChain } = localization;
+  const { store, initialLang, initialDictInfo, initiallyPaused, hudEnabled, hudLayoutMode, markdownPolishEnabled, getApplyChain } = localization;
 
   let statusTasks: Tasks | undefined;
   let remoteEnvCoordinator: RemoteEnvCoordinator | undefined;
@@ -159,6 +159,8 @@ export async function createControllerAndRemoteRuntime(deps: {
     hasTargetDictionary: initialDictInfo.hasTargetDictionary,
     shortcutEnabled,
     hudEnabled,
+    hudLayoutMode,
+    markdownPolishEnabled,
     privacyMaskAccounts: configuredPrivacyMaskAccounts === true,
     appPath,
     profile,

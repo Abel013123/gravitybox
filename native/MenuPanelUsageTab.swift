@@ -36,6 +36,11 @@ extension MenuPanelController {
             cacheUsageEnvironmentMetadata(from: app.cachedUsageReportsByPeriod[periodKey])
             syncTopContextPill(animate: false)
             clearMenuUsageChartsAndModels()
+            if let cachedHeatmap = app.cachedActivityHeatmap(environmentId: selectedEnvironmentId) {
+                syncMenuActivityHeatmap(from: nil, fallbackHeatmap: cachedHeatmap)
+            } else if app.reachable && (app.usageFetchErrorsByPeriod[cacheKey] ?? "").isEmpty {
+                activityHeatmapCard.setSkeleton(true)
+            }
             if let err = app.usageFetchErrorsByPeriod[cacheKey], !err.isEmpty {
                 let safeErr = app.maskSensitiveText(err)
                 usageScopeLabel.stringValue = L10n.t("menu_panel.usage.read_failed", ["error": safeErr], fallback: "读取失败：\(safeErr)")
@@ -87,6 +92,7 @@ extension MenuPanelController {
             lastKnownUsageEnvironments = envs
             lastKnownUsageBreakdown = breakdown
             renderedUsageSnapshotKey = ""
+            renderedUsageHeatmapKey = ""
             renderedUsageModelKey = ""
             if let oldAll = app.cachedUsageReportsByPeriod[periodKey],
                UsageFilterSupport.hasSshEnvironment(
@@ -171,6 +177,7 @@ extension MenuPanelController {
             renderedUsageSnapshotKey = snapKey
             updateMenuTrendBuckets(report: report, summary: summary)
         }
+        syncMenuActivityHeatmap(from: report, fallbackHeatmap: app.cachedActivityHeatmap(environmentId: selectedEnvironmentId))
 
         let modelKey = "\(L10n.shared.currentLocale):\(selectedEnvironmentId):\(report["snapshotId"] ?? ""):\(periodKey):\(models.count):\(pricedCount):\(displayUnpricedCount):\(showAllModels):\(total)"
         if modelKey != renderedUsageModelKey {
@@ -211,10 +218,23 @@ extension MenuPanelController {
             : Design.secondary
     }
 
+    func syncMenuActivityHeatmap(from report: [String: Any]?, fallbackHeatmap: [String: Any]?) {
+        let rawHeatmap = (report?["activity_heatmap"] as? [String: Any])
+            ?? (report?["activityHeatmap"] as? [String: Any])
+            ?? fallbackHeatmap
+        let key = UsagePage.heatmapFingerprint(rawHeatmap, envId: selectedEnvironmentId, accountId: "all")
+        guard key != renderedUsageHeatmapKey || activityHeatmapCard.store.isSkeleton else { return }
+        renderedUsageHeatmapKey = key
+        activityHeatmapCard.apply(heatmap: rawHeatmap)
+        activityHeatmapCard.refreshLocalization()
+    }
+
     func clearMenuUsageChartsAndModels() {
         renderedUsageSnapshotKey = ""
+        renderedUsageHeatmapKey = ""
         renderedUsageModelKey = ""
         trendChart.buckets = []
+        activityHeatmapCard.apply(heatmap: nil)
         trendCoverageLabel.stringValue = ""
         trendCoverageLabel.alphaValue = 0.0
         trendCoverageLabel.isHidden = true

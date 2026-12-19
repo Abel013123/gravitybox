@@ -29,8 +29,10 @@ const HUD_RUNTIME_FILES = [
   'hud-format.js',
   'hud-clock.js',
   'hud-templates.js',
+  'hud-layout-mode.js',
   'hud-bootstrap.js',
   'hud-styles-bar.js',
+  'hud-styles-layout.js',
   'hud-styles-popover.js',
   'hud-styles.js',
   'hud-popover.js',
@@ -114,11 +116,12 @@ export async function copyRuntime(distUrl = new URL('../dist/', import.meta.url)
       return stripEsmForClassicRuntime(synced);
     })
   );
-  const [regexSafetySource, formatSource] = await Promise.all([
+  const [regexSafetySource, formatSource, mdPolishSource] = await Promise.all([
     readFile(new URL('regex-safety.js', distUrl), 'utf8').then(stripEsmForClassicRuntime),
     readFile(new URL('metric-format.js', distUrl), 'utf8').then(stripEsmForClassicRuntime),
+    readFile(new URL('md-polish.js', distUrl), 'utf8').then(stripEsmForClassicRuntime),
   ]);
-  const engineBundle = `(function bootstrapGravityBoxEngineBundle() {\n'use strict';\n${regexSafetySource}\n${engineModuleSources.join('\n')}\n${engineMainSource}\n})();\n${deepScanSource}`;
+  const engineBundle = `(function bootstrapGravityBoxEngineBundle() {\n'use strict';\n${regexSafetySource}\n${mdPolishSource}\n${engineModuleSources.join('\n')}\n${engineMainSource}\n})();\n${deepScanSource}`;
   const hudBundle = `(function bootstrapGravityBoxHud() {\n'use strict';\n${formatSource}\n${hudSources.join('\n')}\n})();`;
   new Script(engineBundle, { filename: 'GravityBox-engine.js' });
   new Script(hudBundle, { filename: 'GravityBox-hud-runtime.js' });

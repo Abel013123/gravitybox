@@ -14,11 +14,22 @@ declare module '../dist/regex-safety.js' {
   export function hasNestedQuantifiedGroup(pattern: string): boolean;
 }
 
+declare module '../dist/md-polish.js' {
+  export const MARKDOWN_POLISH_STYLE_ID: string;
+  export const MARKDOWN_POLISH_CSS: string;
+  export function applyMarkdownPolish(enabled: boolean, doc?: Document | null): boolean;
+  export function removeMarkdownPolish(doc?: Document | null): boolean;
+  export function isMarkdownPolishActive(doc?: Document | null): boolean;
+  export function registerMarkdownPolishApi(scope?: Record<string, unknown>): unknown;
+}
+
 declare global {
   // CDP Isolated World 注入上下文与跨模块桥接句柄
   var __GRAVITYBOX_BOOT__: any;
   var __GRAVITYBOX_HUD_BOOT__: any;
   var __GRAVITYBOX_ENGINE_V1__: any;
+  var __GRAVITYBOX_MD_BOOT__: any;
+  var __GRAVITYBOX_MD_POLISH__: any;
   var __GRAVITYBOX_HUD_V1__: any;
   var __GRAVITYBOX_ATTACH_HUD__: any;
   var __GRAVITYBOX_ATTACH_DEEP_SCAN__: any;
@@ -90,6 +101,10 @@ declare global {
   function createEngineSettingsAndPluginHelpers(ctx: any): any;
   function createEngineAuditAndCollector(ctx: any): any;
   function createEngineScheduler(ctx: any): any;
+  function applyMarkdownPolish(enabled: boolean, doc?: Document | null): boolean;
+  function removeMarkdownPolish(doc?: Document | null): boolean;
+  function isMarkdownPolishActive(doc?: Document | null): boolean;
+  function registerMarkdownPolishApi(scope?: Record<string, any>): any;
 }
 
 export {};

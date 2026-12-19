@@ -1,4 +1,5 @@
 import { HUD_STYLES_BAR_CSS } from './hud-styles-bar.js';
+import { HUD_STYLES_LAYOUT_CSS } from './hud-styles-layout.js';
 import { HUD_STYLES_POPOVER_CSS } from './hud-styles-popover.js';
 
 /**
@@ -255,6 +256,6 @@ const HUD_STYLES_PROBE_CSS = `
 }
 `;
 
-export const HUD_STYLES_CSS = `${HUD_STYLES_THEME_CSS}${HUD_STYLES_BAR_CSS}${HUD_STYLES_POPOVER_CSS}${HUD_STYLES_PROBE_CSS}`;
+export const HUD_STYLES_CSS = `${HUD_STYLES_THEME_CSS}${HUD_STYLES_BAR_CSS}${HUD_STYLES_LAYOUT_CSS}${HUD_STYLES_POPOVER_CSS}${HUD_STYLES_PROBE_CSS}`;
 
 globalThis.__GRAVITYBOX_HUD_STYLES_CSS__ = HUD_STYLES_CSS;

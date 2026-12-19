@@ -856,15 +856,18 @@ extension FixtureContext {
                let doc = scroll.documentView,
                let cacheTitle = findViewById(usage.view, "usage-cache-title"),
                let firstLegend = usage.donutLegendStack.arrangedSubviews.first,
+               let heatmapCard = findViewById(usage.view, "usage-activity-heatmap-card"),
                let breakdownCard = findViewById(usage.view, "model-breakdown-card") {
                 let cf = doc.convert(cacheTitle.bounds, from: cacheTitle)
                 let lf = doc.convert(firstLegend.bounds, from: firstLegend)
                 check(abs(cf.minY - lf.minY) <= 10.0, "Middle card first-line baseline must align closely (cacheMinY=\(cf.minY), legendMinY=\(lf.minY))")
+                let hf = doc.convert(heatmapCard.bounds, from: heatmapCard)
                 let bf = doc.convert(breakdownCard.bounds, from: breakdownCard)
                 let visibleH = scroll.contentView.bounds.height
-                check(bf.minY < visibleH - 6.0, "880x580 UsagePage must peek model-breakdown-card header at bottom fold (minY=\(bf.minY), visibleH=\(visibleH))")
+                check(hf.minY < visibleH - 6.0, "880x580 UsagePage must peek usage-activity-heatmap-card header at bottom fold (minY=\(hf.minY), visibleH=\(visibleH))")
+                check(bf.minY > hf.maxY, "UsagePage must place model-breakdown-card cleanly below usage-activity-heatmap-card")
             } else {
-                check(false, "UsagePage scroll/baseline/breakdown identifiers must exist")
+                check(false, "UsagePage scroll/baseline/heatmap/breakdown identifiers must exist")
             }
             if let content = window.contentView {
                 try? capture(content, output.appendingPathComponent("verify-light-usage-high-scale.png"))

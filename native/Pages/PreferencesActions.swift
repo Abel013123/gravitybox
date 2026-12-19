@@ -32,6 +32,13 @@ extension PreferencesController {
         translationSwitch.setAccessibilityLabel(L10n.t("settings.translation.title", fallback: "Antigravity 界面汉化"))
         hudSwitch.state = app.effectiveHudEnabled() ? .on : .off
         hudSwitch.isEnabled = app.reachable
+        let currentHudLayout = app.effectiveHudLayoutMode()
+        let selectedLayoutIdx = Self.hudLayoutModes.firstIndex(of: currentHudLayout) ?? 2
+        hudLayoutSegment?.updateSegments(labels: Self.hudLayoutLabels(), selectedIndex: selectedLayoutIdx, animated: false)
+        hudLayoutSegment?.isEnabled = app.reachable && app.effectiveHudEnabled()
+        hudLayoutSubtitleField?.stringValue = hudLayoutSubtitleText()
+        markdownPolishSwitch.state = app.effectiveMarkdownPolishEnabled() ? .on : .off
+        markdownPolishSwitch.isEnabled = app.reachable
         refreshProxyRowState(force: false)
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         launchAntigravityOnStartSwitch.state = app.configuration.value.launchAntigravityOnStart ? .on : .off
@@ -401,9 +408,38 @@ extension PreferencesController {
         }
     }
 
+    static func hudLayoutLabels() -> [String] {
+        [
+            L10n.t("settings.hud_layout.embedded", fallback: "内嵌"),
+            L10n.t("settings.hud_layout.docked", fallback: "贴合"),
+            L10n.t("settings.hud_layout.capsule", fallback: "胶囊")
+        ]
+    }
+
+    func hudLayoutSubtitleText() -> String {
+        switch app.effectiveHudLayoutMode() {
+        case "embedded":
+            return L10n.t("settings.hud_layout.subtitle.embedded", fallback: "嵌入输入框底部工具栏留白，空间不足或挤压发送键时自动回退至贴合/胶囊")
+        case "docked":
+            return L10n.t("settings.hud_layout.subtitle.docked", fallback: "保留外置隔离节点，去胶囊视觉贴合输入框底部边缘")
+        default:
+            return L10n.t("settings.hud_layout.subtitle.capsule", fallback: "原版输入框下方独立三胶囊底座，稳定清晰")
+        }
+    }
+
     @objc func toggleHud() {
         let target = hudSwitch.state == .on
         app.setHudEnabled(target)
+    }
+
+    @objc func hudLayoutChanged() {
+        let idx = hudLayoutSegment?.selectedSegment ?? 2
+        guard Self.hudLayoutModes.indices.contains(idx) else { return }
+        app.setHudLayoutMode(Self.hudLayoutModes[idx])
+    }
+
+    @objc func toggleMarkdownPolish() {
+        app.setMarkdownPolishEnabled(markdownPolishSwitch.state == .on)
     }
 
     @objc func proxyModeChanged() {

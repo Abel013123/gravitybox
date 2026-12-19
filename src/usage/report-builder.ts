@@ -46,6 +46,7 @@ import {
   recordToBucket,
   type BuildUsageReportInput,
 } from './report-buckets.js';
+import { createFallbackHeatmapAccumulator } from './worker-heatmap-query.js';
 
 export function buildUsageSummaryReport(input: BuildUsageReportInput): TokenUsageSummary {
   const {
@@ -285,8 +286,9 @@ export function buildUsageSummaryReport(input: BuildUsageReportInput): TokenUsag
   const modelNameCache = new Map<string, string>();
   const modelEffortCache = new Map<string, ThinkingEffortLevel | undefined>();
   const resolveLocalDateParts = createLocalDatePartsResolver();
+  const heatmapAcc = createFallbackHeatmapAccumulator(anchorMs, {});
 
-  // 单遍分桶聚合：同时产出全部周期、每日趋势、今日分时与未知时间统计，且已锁事件跳过重复查价
+  // 单遍分桶聚合：同时产出全部周期、每日趋势、今日分时、活跃热力图与未知时间统计，且已锁事件跳过重复查价
   for (const ev of orderedEvents) {
     const evEnv = normalizeEventEnvironment(ev);
     if (evEnv.kind === 'ssh') {
@@ -323,6 +325,22 @@ export function buildUsageSummaryReport(input: BuildUsageReportInput): TokenUsag
       unknownTimeTokens += ev.total_tokens;
       continue;
     }
+
+    heatmapAcc.add({
+      timestamp: ts,
+      total_tokens: ev.total_tokens,
+      account_id: ev.account_id ?? '',
+      account_email_lower: typeof ev.account_email === 'string' ? ev.account_email.trim().toLowerCase() : '',
+      env_kind: evEnv.kind,
+      env_id: evEnv.id,
+      trajectory_id: ev.trajectory_id ?? null,
+      db_file: 'db_file' in ev && typeof ev.db_file === 'string' ? ev.db_file : '',
+      source_id: ev.source_id ?? '',
+      turn_index: ev.turn_index ?? null,
+      turn_active_seconds: ev.turn_active_seconds ?? null,
+      ttft_seconds: ev.ttft_seconds ?? null,
+      streaming_duration_seconds: ev.streaming_duration_seconds ?? null,
+    });
 
     const parts = resolveLocalDateParts(ts);
     if (customRange && customBucket && ts >= customRange.startSec && ts < customRange.endExclusiveSec) {
@@ -409,6 +427,7 @@ export function buildUsageSummaryReport(input: BuildUsageReportInput): TokenUsag
     historical_amount_receipts: { unmatchedCount: unmatchedReceiptCount, unmatchedUsd: unmatchedReceiptUsd },
     daily_trends: sortDailyUsageTrends(dailyMap),
     today_hourly: finalizeHourlyTrendBuckets(hourlyMap.values()),
+    activity_heatmap: heatmapAcc.finalize(),
     available_accounts: [...effectiveAccountMap.values()],
     selected_account_id: selectedAccountId,
     available_environments: availableEnvironments,
