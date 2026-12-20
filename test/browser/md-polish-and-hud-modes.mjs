@@ -154,6 +154,19 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       standaloneTable.className = 'md-table-el';
       standaloneTableScroll.appendChild(standaloneTable);
       standaloneTableHost.appendChild(standaloneTableScroll);
+      const scrollOuterHost = document.createElement('div');
+      scrollOuterHost.className = 'md-table-host';
+      const scrollOuter = document.createElement('div');
+      scrollOuter.id = 'gb-md-scroll-outer';
+      scrollOuter.className = 'md-table-scroll';
+      const innerFrame = document.createElement('div');
+      innerFrame.id = 'gb-md-inner-frame';
+      innerFrame.className = 'agy-md-table md-table-frame';
+      const innerFrameTable = document.createElement('table');
+      innerFrameTable.className = 'md-table-el';
+      innerFrame.appendChild(innerFrameTable);
+      scrollOuter.appendChild(innerFrame);
+      scrollOuterHost.appendChild(scrollOuter);
       const taskUl = document.createElement('ul');
       taskUl.id = 'gb-md-task-ul';
       taskUl.className = 'contains-task-list';
@@ -216,6 +229,7 @@ export async function runMdPolishAndHudModesChecks(ctx) {
         wrappedTableCard,
         combinedTableCard,
         standaloneTableHost,
+        scrollOuterHost,
         taskUl,
         nativeTaskUl,
       );
@@ -308,6 +322,10 @@ export async function runMdPolishAndHudModesChecks(ctx) {
           combinedScrollShadow: cs('gb-md-combined-scroll').boxShadow,
           standaloneScrollBorder: parseFloat(cs('gb-md-standalone-scroll').borderTopWidth),
           standaloneScrollRadius: parseFloat(cs('gb-md-standalone-scroll').borderTopLeftRadius),
+          scrollOuterBorder: parseFloat(cs('gb-md-scroll-outer').borderTopWidth),
+          innerFrameBorder: parseFloat(cs('gb-md-inner-frame').borderTopWidth),
+          innerFrameMargin: parseFloat(cs('gb-md-inner-frame').marginTop),
+          innerFrameShadow: cs('gb-md-inner-frame').boxShadow,
           taskListStyle: cs('gb-md-task-ul').listStyleType,
           taskDoneDeco: cs('gb-md-task-done').textDecorationLine,
           taskTodoDeco: cs('gb-md-task-todo').textDecorationLine,
@@ -406,6 +424,26 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       assert.ok(
         afterOn.standaloneScrollRadius >= 8,
         `standalone .md-table-host > .md-table-scroll should keep rounded corners, got ${afterOn.standaloneScrollRadius}`,
+      );
+      assert.equal(
+        afterOn.scrollOuterBorder,
+        1,
+        `outer .md-table-host > .md-table-scroll must draw the single outer border, got ${afterOn.scrollOuterBorder}`,
+      );
+      assert.equal(
+        afterOn.innerFrameBorder,
+        0,
+        `nested .agy-md-table.md-table-frame inside .md-table-scroll must not draw a second border, got ${afterOn.innerFrameBorder}`,
+      );
+      assert.equal(
+        afterOn.innerFrameMargin,
+        0,
+        `nested .agy-md-table.md-table-frame inside .md-table-scroll must not add inner margin, got ${afterOn.innerFrameMargin}`,
+      );
+      assert.equal(
+        afterOn.innerFrameShadow,
+        'none',
+        `nested .agy-md-table.md-table-frame inside .md-table-scroll must not draw inner shadow, got ${afterOn.innerFrameShadow}`,
       );
       assert.equal(
         afterOn.taskListStyle,

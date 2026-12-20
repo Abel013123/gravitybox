@@ -504,9 +504,8 @@ ${MD_ROOT} .markdown-alert > .markdown-alert-title svg {
   fill: currentColor !important;
 }
 
-/* Editorial horizontal-rule tables: single outer frame (no nested inner .md-table-scroll box), clean surface, tabular figures */
-${MD_ROOT} .agy-md-table.md-table-frame${NOT_EDITOR_OR_HUD},
-${MD_ROOT} .md-table-host:where(:not(.agy-md-table, .md-table-frame, .agy-md-table *, .md-table-frame *)) > .md-table-scroll${NOT_EDITOR_OR_HUD} {
+/* Editorial horizontal-rule tables: single outermost frame across all host wrapper topologies, clean surface, tabular figures */
+${MD_ROOT} :is(.agy-md-table.md-table-frame, .md-table-host > .md-table-scroll)${NOT_EDITOR_OR_HUD} {
   margin: 0.9em 0 !important;
   border-radius: 10px !important;
   border: 1px solid color-mix(in srgb, currentColor 11%, transparent) !important;
@@ -520,15 +519,12 @@ ${MD_ROOT} .md-table-scroll${NOT_EDITOR_OR_HUD} {
   scrollbar-width: thin;
 }
 
-${MD_ROOT} :is(.agy-md-table, .md-table-frame) :is(.md-table-host, .md-table-scroll)${NOT_EDITOR_OR_HUD} {
+${MD_ROOT} :is(.agy-md-table.md-table-frame, .md-table-host > .md-table-scroll) :is(.agy-md-table.md-table-frame, .agy-md-table, .md-table-frame, .md-table-host, .md-table-scroll)${NOT_EDITOR_OR_HUD} {
   margin: 0 !important;
   border: 0 !important;
+  border-radius: 9px !important;
   background-color: transparent !important;
   box-shadow: none !important;
-}
-
-${MD_ROOT} :is(.agy-md-table, .md-table-frame) .md-table-scroll${NOT_EDITOR_OR_HUD} {
-  border-radius: 9px !important;
 }
 
 ${MD_ROOT} table${NOT_EDITOR_OR_HUD} {
