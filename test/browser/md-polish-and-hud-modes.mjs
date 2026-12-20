@@ -85,9 +85,18 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       alertBox.id = 'gb-md-alert';
       alertBox.className = 'markdown-alert markdown-alert-tip';
       const alertTitle = document.createElement('p');
+      alertTitle.id = 'gb-md-alert-tip-title';
       alertTitle.className = 'markdown-alert-title';
       alertTitle.textContent = 'Tip';
       alertBox.appendChild(alertTitle);
+      const alertWarn = document.createElement('div');
+      alertWarn.id = 'gb-md-alert-warn';
+      alertWarn.className = 'markdown-alert markdown-alert-warning';
+      const alertWarnTitle = document.createElement('p');
+      alertWarnTitle.id = 'gb-md-alert-warn-title';
+      alertWarnTitle.className = 'markdown-alert-title';
+      alertWarnTitle.textContent = 'Warning';
+      alertWarn.appendChild(alertWarnTitle);
       const table = document.createElement('table');
       table.id = 'gb-md-table';
       const tr = document.createElement('tr');
@@ -96,6 +105,20 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       td.textContent = '1234';
       tr.appendChild(td);
       table.appendChild(tr);
+      const wrappedTableCard = document.createElement('div');
+      wrappedTableCard.className = 'rounded-xl border';
+      const wrappedTable = document.createElement('table');
+      wrappedTable.id = 'gb-md-wrapped-table';
+      const wTbody = document.createElement('tbody');
+      const wTr = document.createElement('tr');
+      wTr.style.backgroundColor = 'rgb(220, 220, 220)';
+      const wTd = document.createElement('td');
+      wTd.id = 'gb-md-wrapped-td';
+      wTd.textContent = 'Row';
+      wTr.appendChild(wTd);
+      wTbody.appendChild(wTr);
+      wrappedTable.appendChild(wTbody);
+      wrappedTableCard.appendChild(wrappedTable);
       const taskUl = document.createElement('ul');
       taskUl.id = 'gb-md-task-ul';
       taskUl.className = 'contains-task-list';
@@ -146,7 +169,7 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       nativeTodoText.textContent = 'Native pending step';
       nativeTodo.append(nativeTodoIcon, nativeTodoText);
       nativeTaskUl.append(nativeDone, nativeTodo);
-      md.append(h2, p, pre, richPre, bq, alertBox, table, taskUl, nativeTaskUl);
+      md.append(h2, p, pre, richPre, bq, alertBox, alertWarn, table, wrappedTableCard, taskUl, nativeTaskUl);
       chat.appendChild(md);
 
       const artifactView = document.createElement('div');
@@ -221,8 +244,13 @@ export async function runMdPolishAndHudModesChecks(ctx) {
           richPreHdrPos: cs('gb-md-rich-pre-hdr').position,
           chatBqBorder: parseFloat(cs('gb-md-bq').borderLeftWidth),
           alertBorder: parseFloat(cs('gb-md-alert').borderLeftWidth),
+          alertTipColor: cs('gb-md-alert-tip-title').color,
+          alertWarnColor: cs('gb-md-alert-warn-title').color,
           chatTdPad: parseFloat(cs('gb-md-td').paddingLeft),
           chatTdNumeric: cs('gb-md-td').fontVariantNumeric,
+          wrappedTableBorder: parseFloat(cs('gb-md-wrapped-table').borderTopWidth),
+          wrappedTableMargin: parseFloat(cs('gb-md-wrapped-table').marginTop),
+          wrappedTdBg: cs('gb-md-wrapped-td').backgroundColor,
           taskListStyle: cs('gb-md-task-ul').listStyleType,
           taskDoneDeco: cs('gb-md-task-done').textDecorationLine,
           taskTodoDeco: cs('gb-md-task-todo').textDecorationLine,
@@ -258,10 +286,30 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       );
       assert.ok(afterOn.chatBqBorder >= 2, `expected blockquote left bar, got ${afterOn.chatBqBorder}`);
       assert.ok(afterOn.alertBorder >= 2, `expected markdown-alert left bar, got ${afterOn.alertBorder}`);
+      assert.notEqual(
+        afterOn.alertTipColor,
+        afterOn.alertWarnColor,
+        'Tip and Warning alerts must use distinct semantic colors',
+      );
       assert.ok(afterOn.chatTdPad >= 6, `expected table cell padding, got ${afterOn.chatTdPad}`);
       assert.ok(
         afterOn.chatTdNumeric.includes('tabular-nums'),
         `expected tabular-nums in table cells, got ${afterOn.chatTdNumeric}`,
+      );
+      assert.equal(
+        afterOn.wrappedTableBorder,
+        0,
+        `wrapped host table must not get nested double border, got ${afterOn.wrappedTableBorder}`,
+      );
+      assert.equal(
+        afterOn.wrappedTableMargin,
+        0,
+        `wrapped host table must not get extra inner margin, got ${afterOn.wrappedTableMargin}`,
+      );
+      assert.equal(
+        afterOn.wrappedTdBg,
+        'rgba(0, 0, 0, 0)',
+        `table body cells must stay clean transparent, got ${afterOn.wrappedTdBg}`,
       );
       assert.equal(
         afterOn.taskListStyle,

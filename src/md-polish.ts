@@ -133,16 +133,16 @@ ${MD_ROOT} > :is(h1, h2, h3, h4):first-child {
   margin-top: 0.12em !important;
 }
 
-/* Inline code pills (preserve native scope mentions untouched) */
+/* Inline code pills: airy light neutral tint + delicate hairline rim (preserve native scope mentions) */
 ${MD_ROOT} :not(pre) > code${NOT_EDITOR_OR_HUD} {
-  padding: 0.14em 0.44em !important;
-  margin: 0 0.08em !important;
-  border-radius: 5px !important;
-  font-size: 0.875em !important;
+  padding: 0.08em 0.36em !important;
+  margin: 0 0.04em !important;
+  border-radius: 4.5px !important;
+  font-size: 0.87em !important;
   line-height: 1.45 !important;
   border: 0 !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 13%, transparent) !important;
-  background-color: color-mix(in srgb, currentColor 7.5%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 6.5%, transparent) !important;
+  background-color: color-mix(in srgb, currentColor 4%, transparent) !important;
 }
 
 ${MD_ROOT} .context-scope-mention {
@@ -423,8 +423,8 @@ ${MD_ROOT} blockquote${NOT_EDITOR_OR_HUD} {
 }
 
 ${MD_ROOT} blockquote${NOT_EDITOR_OR_HUD} :not(pre) > code {
-  background-color: color-mix(in srgb, currentColor 8.5%, transparent) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 13%, transparent) !important;
+  background-color: color-mix(in srgb, currentColor 5%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 8%, transparent) !important;
 }
 
 ${MD_ROOT} blockquote > :first-child {
@@ -435,12 +435,13 @@ ${MD_ROOT} blockquote > :last-child {
   margin-bottom: 0 !important;
 }
 
+/* 5-color semantic Markdown alerts (Note / Tip / Important / Warning / Caution) with Light & Dark palettes */
 ${MD_ROOT} .markdown-alert${NOT_EDITOR_OR_HUD} {
-  --gb-md-alert: var(--vscode-charts-blue, var(--primary, currentColor));
+  --gb-md-alert: rgb(29 78 216);
   margin: 0.92em 0 !important;
   padding: 0.62em 1.05em 0.62em 1em !important;
   border: 0 !important;
-  border-inline-start: 2px solid color-mix(in srgb, var(--gb-md-alert) 74%, transparent) !important;
+  border-inline-start: 2.5px solid color-mix(in srgb, var(--gb-md-alert) 78%, transparent) !important;
   border-radius: 2px 8px 8px 2px !important;
   background-color: transparent !important;
   background-image: linear-gradient(
@@ -452,20 +453,45 @@ ${MD_ROOT} .markdown-alert${NOT_EDITOR_OR_HUD} {
   box-shadow: none !important;
 }
 
+${MD_ROOT} .markdown-alert.markdown-alert-note${NOT_EDITOR_OR_HUD} {
+  --gb-md-alert: rgb(29 78 216);
+}
+
 ${MD_ROOT} .markdown-alert.markdown-alert-tip${NOT_EDITOR_OR_HUD} {
-  --gb-md-alert: var(--vscode-charts-green, var(--primary, currentColor));
+  --gb-md-alert: rgb(21 128 61);
 }
 
 ${MD_ROOT} .markdown-alert.markdown-alert-important${NOT_EDITOR_OR_HUD} {
-  --gb-md-alert: var(--vscode-charts-purple, var(--primary, currentColor));
+  --gb-md-alert: rgb(109 40 217);
 }
 
 ${MD_ROOT} .markdown-alert.markdown-alert-warning${NOT_EDITOR_OR_HUD} {
-  --gb-md-alert: var(--vscode-charts-orange, var(--primary, currentColor));
+  --gb-md-alert: rgb(180 83 9);
 }
 
 ${MD_ROOT} .markdown-alert.markdown-alert-caution${NOT_EDITOR_OR_HUD} {
-  --gb-md-alert: var(--vscode-charts-red, var(--primary, currentColor));
+  --gb-md-alert: rgb(185 28 28);
+}
+
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} .markdown-alert${NOT_EDITOR_OR_HUD},
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} .markdown-alert.markdown-alert-note${NOT_EDITOR_OR_HUD} {
+  --gb-md-alert: rgb(96 165 250);
+}
+
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} .markdown-alert.markdown-alert-tip${NOT_EDITOR_OR_HUD} {
+  --gb-md-alert: rgb(74 222 128);
+}
+
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} .markdown-alert.markdown-alert-important${NOT_EDITOR_OR_HUD} {
+  --gb-md-alert: rgb(167 139 250);
+}
+
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} .markdown-alert.markdown-alert-warning${NOT_EDITOR_OR_HUD} {
+  --gb-md-alert: rgb(251 191 36);
+}
+
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} .markdown-alert.markdown-alert-caution${NOT_EDITOR_OR_HUD} {
+  --gb-md-alert: rgb(248 113 113);
 }
 
 ${MD_ROOT} .markdown-alert > .markdown-alert-title {
@@ -473,44 +499,51 @@ ${MD_ROOT} .markdown-alert > .markdown-alert-title {
   font-weight: 600 !important;
 }
 
-/* Editorial horizontal-rule tables with rounded frame, tabular figures, and gentle row hover */
+${MD_ROOT} .markdown-alert > .markdown-alert-title svg {
+  color: var(--gb-md-alert) !important;
+  fill: currentColor !important;
+}
+
+/* Editorial horizontal-rule tables: flush inside host table cards (no nested double box), clean surface, tabular figures */
 ${MD_ROOT} :is(.agy-md-table.md-table-frame, .md-table-host > .md-table-scroll)${NOT_EDITOR_OR_HUD} {
-  margin: 0.95em 0 !important;
+  margin: 0.9em 0 !important;
   border-radius: 10px !important;
-  border: 1px solid color-mix(in srgb, currentColor 13%, transparent) !important;
-  background-color: color-mix(in srgb, currentColor 2.2%, transparent) !important;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, currentColor 5%, transparent),
-    0 1px 3px color-mix(in srgb, currentColor 5%, transparent) !important;
+  border: 1px solid color-mix(in srgb, currentColor 11%, transparent) !important;
+  background-color: transparent !important;
+  box-shadow: 0 1px 2px color-mix(in srgb, currentColor 4%, transparent) !important;
   overflow-x: auto;
   scrollbar-width: thin;
   contain: layout style;
 }
 
-${MD_ROOT} table.md-table-el${NOT_EDITOR_OR_HUD} {
+${MD_ROOT} table${NOT_EDITOR_OR_HUD} {
   border-collapse: separate !important;
   border-spacing: 0 !important;
   margin: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+  background-color: transparent !important;
   font-size: 0.93em;
 }
 
-${MD_ROOT} table:not(.md-table-el)${NOT_EDITOR_OR_HUD} {
-  border-collapse: separate !important;
-  border-spacing: 0 !important;
-  margin: 0.95em 0 !important;
+${MD_ROOT} > table:not(.md-table-el)${NOT_EDITOR_OR_HUD},
+${MD_ROOT} blockquote > table:not(.md-table-el)${NOT_EDITOR_OR_HUD} {
+  margin: 0.9em 0 !important;
   max-width: 100%;
-  border: 1px solid color-mix(in srgb, currentColor 13%, transparent) !important;
+  border: 1px solid color-mix(in srgb, currentColor 11%, transparent) !important;
   border-radius: 10px !important;
   overflow: hidden;
-  font-size: 0.93em;
+}
+
+${MD_ROOT} :is(thead, tbody, tfoot, tr)${NOT_EDITOR_OR_HUD} {
+  background-color: transparent !important;
 }
 
 ${MD_ROOT} :is(th, td)${NOT_EDITOR_OR_HUD} {
   padding: 0.56em 0.88em !important;
   border: 0 !important;
+  background-color: transparent !important;
   text-align: start;
   vertical-align: top;
   font-variant-numeric: tabular-nums !important;
@@ -518,16 +551,16 @@ ${MD_ROOT} :is(th, td)${NOT_EDITOR_OR_HUD} {
 
 ${MD_ROOT} thead th${NOT_EDITOR_OR_HUD} {
   font-weight: 600 !important;
-  background-color: color-mix(in srgb, currentColor 5.5%, transparent) !important;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent) !important;
+  background-color: color-mix(in srgb, currentColor 2.6%, transparent) !important;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent) !important;
 }
 
 ${MD_ROOT} tbody tr + tr td${NOT_EDITOR_OR_HUD} {
-  border-top: 1px solid color-mix(in srgb, currentColor 8.5%, transparent) !important;
+  border-top: 1px solid color-mix(in srgb, currentColor 7%, transparent) !important;
 }
 
 ${MD_ROOT} tbody tr:hover td${NOT_EDITOR_OR_HUD} {
-  background-color: color-mix(in srgb, currentColor 4.2%, transparent) !important;
+  background-color: color-mix(in srgb, currentColor 2.8%, transparent) !important;
   transition: background-color 110ms ease;
 }
 
