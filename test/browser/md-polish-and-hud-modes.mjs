@@ -127,6 +127,33 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       wrappedTableScroll.appendChild(wrappedTable);
       wrappedTableHost.appendChild(wrappedTableScroll);
       wrappedTableCard.appendChild(wrappedTableHost);
+      const combinedTableCard = document.createElement('div');
+      combinedTableCard.id = 'gb-md-combined-frame';
+      combinedTableCard.className = 'agy-md-table md-table-frame md-table-host';
+      const combinedTableScroll = document.createElement('div');
+      combinedTableScroll.id = 'gb-md-combined-scroll';
+      combinedTableScroll.className = 'md-table-scroll';
+      const combinedTable = document.createElement('table');
+      combinedTable.id = 'gb-md-combined-table';
+      combinedTable.className = 'md-table-el';
+      const cTbody = document.createElement('tbody');
+      const cTr = document.createElement('tr');
+      const cTd = document.createElement('td');
+      cTd.textContent = 'Combined';
+      cTr.appendChild(cTd);
+      cTbody.appendChild(cTr);
+      combinedTable.appendChild(cTbody);
+      combinedTableScroll.appendChild(combinedTable);
+      combinedTableCard.appendChild(combinedTableScroll);
+      const standaloneTableHost = document.createElement('div');
+      standaloneTableHost.className = 'md-table-host';
+      const standaloneTableScroll = document.createElement('div');
+      standaloneTableScroll.id = 'gb-md-standalone-scroll';
+      standaloneTableScroll.className = 'md-table-scroll';
+      const standaloneTable = document.createElement('table');
+      standaloneTable.className = 'md-table-el';
+      standaloneTableScroll.appendChild(standaloneTable);
+      standaloneTableHost.appendChild(standaloneTableScroll);
       const taskUl = document.createElement('ul');
       taskUl.id = 'gb-md-task-ul';
       taskUl.className = 'contains-task-list';
@@ -177,7 +204,21 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       nativeTodoText.textContent = 'Native pending step';
       nativeTodo.append(nativeTodoIcon, nativeTodoText);
       nativeTaskUl.append(nativeDone, nativeTodo);
-      md.append(h2, p, pre, richPre, bq, alertBox, alertWarn, table, wrappedTableCard, taskUl, nativeTaskUl);
+      md.append(
+        h2,
+        p,
+        pre,
+        richPre,
+        bq,
+        alertBox,
+        alertWarn,
+        table,
+        wrappedTableCard,
+        combinedTableCard,
+        standaloneTableHost,
+        taskUl,
+        nativeTaskUl,
+      );
       chat.appendChild(md);
 
       const artifactView = document.createElement('div');
@@ -261,6 +302,12 @@ export async function runMdPolishAndHudModesChecks(ctx) {
           wrappedTableBorder: parseFloat(cs('gb-md-wrapped-table').borderTopWidth),
           wrappedTableMargin: parseFloat(cs('gb-md-wrapped-table').marginTop),
           wrappedTdBg: cs('gb-md-wrapped-td').backgroundColor,
+          combinedFrameBorder: parseFloat(cs('gb-md-combined-frame').borderTopWidth),
+          combinedScrollBorder: parseFloat(cs('gb-md-combined-scroll').borderTopWidth),
+          combinedScrollMargin: parseFloat(cs('gb-md-combined-scroll').marginTop),
+          combinedScrollShadow: cs('gb-md-combined-scroll').boxShadow,
+          standaloneScrollBorder: parseFloat(cs('gb-md-standalone-scroll').borderTopWidth),
+          standaloneScrollRadius: parseFloat(cs('gb-md-standalone-scroll').borderTopLeftRadius),
           taskListStyle: cs('gb-md-task-ul').listStyleType,
           taskDoneDeco: cs('gb-md-task-done').textDecorationLine,
           taskTodoDeco: cs('gb-md-task-todo').textDecorationLine,
@@ -330,6 +377,35 @@ export async function runMdPolishAndHudModesChecks(ctx) {
         afterOn.wrappedTdBg,
         'rgba(0, 0, 0, 0)',
         `table body cells must stay clean transparent, got ${afterOn.wrappedTdBg}`,
+      );
+      assert.equal(
+        afterOn.combinedFrameBorder,
+        1,
+        `combined .agy-md-table.md-table-frame.md-table-host must draw the single outer border, got ${afterOn.combinedFrameBorder}`,
+      );
+      assert.equal(
+        afterOn.combinedScrollBorder,
+        0,
+        `inner .md-table-scroll inside combined .md-table-frame.md-table-host must not draw nested border, got ${afterOn.combinedScrollBorder}`,
+      );
+      assert.equal(
+        afterOn.combinedScrollMargin,
+        0,
+        `inner .md-table-scroll inside combined .md-table-frame.md-table-host must not add nested margin, got ${afterOn.combinedScrollMargin}`,
+      );
+      assert.equal(
+        afterOn.combinedScrollShadow,
+        'none',
+        `inner .md-table-scroll inside combined .md-table-frame.md-table-host must not draw nested shadow, got ${afterOn.combinedScrollShadow}`,
+      );
+      assert.equal(
+        afterOn.standaloneScrollBorder,
+        1,
+        `standalone .md-table-host > .md-table-scroll without .md-table-frame should keep outer border, got ${afterOn.standaloneScrollBorder}`,
+      );
+      assert.ok(
+        afterOn.standaloneScrollRadius >= 8,
+        `standalone .md-table-host > .md-table-scroll should keep rounded corners, got ${afterOn.standaloneScrollRadius}`,
       );
       assert.equal(
         afterOn.taskListStyle,
