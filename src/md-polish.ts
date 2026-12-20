@@ -504,16 +504,25 @@ ${MD_ROOT} .markdown-alert > .markdown-alert-title svg {
   fill: currentColor !important;
 }
 
-/* Editorial horizontal-rule tables: flush inside host table cards (no nested double box), clean surface, tabular figures */
-${MD_ROOT} :is(.agy-md-table.md-table-frame, .md-table-host > .md-table-scroll)${NOT_EDITOR_OR_HUD} {
+/* Editorial horizontal-rule tables: single outer frame (no nested inner .md-table-scroll box), clean surface, tabular figures */
+${MD_ROOT} .agy-md-table.md-table-frame${NOT_EDITOR_OR_HUD},
+${MD_ROOT} .md-table-host:not(.md-table-frame .md-table-host):not(.agy-md-table .md-table-host) > .md-table-scroll${NOT_EDITOR_OR_HUD} {
   margin: 0.9em 0 !important;
   border-radius: 10px !important;
   border: 1px solid color-mix(in srgb, currentColor 11%, transparent) !important;
   background-color: transparent !important;
   box-shadow: 0 1px 2px color-mix(in srgb, currentColor 4%, transparent) !important;
+  contain: layout style;
+}
+
+${MD_ROOT} :is(.agy-md-table, .md-table-frame) .md-table-scroll${NOT_EDITOR_OR_HUD} {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
   overflow-x: auto;
   scrollbar-width: thin;
-  contain: layout style;
 }
 
 ${MD_ROOT} table${NOT_EDITOR_OR_HUD} {
@@ -524,6 +533,7 @@ ${MD_ROOT} table${NOT_EDITOR_OR_HUD} {
   border-radius: 0 !important;
   box-shadow: none !important;
   background-color: transparent !important;
+  width: 100%;
   font-size: 0.93em;
 }
 

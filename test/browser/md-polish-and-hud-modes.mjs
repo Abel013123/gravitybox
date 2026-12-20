@@ -106,9 +106,15 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       tr.appendChild(td);
       table.appendChild(tr);
       const wrappedTableCard = document.createElement('div');
-      wrappedTableCard.className = 'rounded-xl border';
+      wrappedTableCard.className = 'agy-md-table md-table-frame';
+      const wrappedTableHost = document.createElement('div');
+      wrappedTableHost.className = 'md-table-host';
+      const wrappedTableScroll = document.createElement('div');
+      wrappedTableScroll.id = 'gb-md-wrapped-scroll';
+      wrappedTableScroll.className = 'md-table-scroll';
       const wrappedTable = document.createElement('table');
       wrappedTable.id = 'gb-md-wrapped-table';
+      wrappedTable.className = 'md-table-el';
       const wTbody = document.createElement('tbody');
       const wTr = document.createElement('tr');
       wTr.style.backgroundColor = 'rgb(220, 220, 220)';
@@ -118,7 +124,9 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       wTr.appendChild(wTd);
       wTbody.appendChild(wTr);
       wrappedTable.appendChild(wTbody);
-      wrappedTableCard.appendChild(wrappedTable);
+      wrappedTableScroll.appendChild(wrappedTable);
+      wrappedTableHost.appendChild(wrappedTableScroll);
+      wrappedTableCard.appendChild(wrappedTableHost);
       const taskUl = document.createElement('ul');
       taskUl.id = 'gb-md-task-ul';
       taskUl.className = 'contains-task-list';
@@ -248,6 +256,8 @@ export async function runMdPolishAndHudModesChecks(ctx) {
           alertWarnColor: cs('gb-md-alert-warn-title').color,
           chatTdPad: parseFloat(cs('gb-md-td').paddingLeft),
           chatTdNumeric: cs('gb-md-td').fontVariantNumeric,
+          wrappedScrollBorder: parseFloat(cs('gb-md-wrapped-scroll').borderTopWidth),
+          wrappedScrollMargin: parseFloat(cs('gb-md-wrapped-scroll').marginTop),
           wrappedTableBorder: parseFloat(cs('gb-md-wrapped-table').borderTopWidth),
           wrappedTableMargin: parseFloat(cs('gb-md-wrapped-table').marginTop),
           wrappedTdBg: cs('gb-md-wrapped-td').backgroundColor,
@@ -295,6 +305,16 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       assert.ok(
         afterOn.chatTdNumeric.includes('tabular-nums'),
         `expected tabular-nums in table cells, got ${afterOn.chatTdNumeric}`,
+      );
+      assert.equal(
+        afterOn.wrappedScrollBorder,
+        0,
+        `inner .md-table-scroll inside .md-table-frame must not draw nested border, got ${afterOn.wrappedScrollBorder}`,
+      );
+      assert.equal(
+        afterOn.wrappedScrollMargin,
+        0,
+        `inner .md-table-scroll inside .md-table-frame must not add nested margin, got ${afterOn.wrappedScrollMargin}`,
       );
       assert.equal(
         afterOn.wrappedTableBorder,
