@@ -153,16 +153,24 @@ ${MD_ROOT} .context-scope-mention {
   box-shadow: none !important;
 }
 
-/* Code blocks: handle both bare <pre><code> and Antigravity rich wrapped <pre><div> cleanly */
+/* Code blocks: calm editorial surface (porcelain in Light, deep obsidian in Dark) across bare and wrapped rich blocks */
+${MD_ROOT} {
+  --gb-md-code-bg: color-mix(in srgb, var(--background, rgb(255 255 255)) 97.2%, rgb(15 23 42));
+  --gb-md-code-hdr-bg: color-mix(in srgb, var(--background, rgb(255 255 255)) 94.5%, rgb(15 23 42));
+}
+
+:is(html.dark, body.dark, .vscode-dark, [data-theme="dark"]):not(.light):not(.theme-light) ${MD_ROOT} {
+  --gb-md-code-bg: color-mix(in srgb, var(--card, rgb(22 24 30)) 82%, var(--background, rgb(12 13 17)));
+  --gb-md-code-hdr-bg: color-mix(in srgb, var(--card, rgb(26 28 36)) 95.5%, rgb(255 255 255));
+}
+
 ${MD_ROOT} pre:not(:has(> div))${NOT_EDITOR_OR_HUD} {
   padding: 0.85em 1.05em !important;
   margin: 0.9em 0 !important;
   border-radius: 10px !important;
-  border: 1px solid color-mix(in srgb, currentColor 13%, transparent) !important;
-  background-color: color-mix(in srgb, currentColor 4%, transparent) !important;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, currentColor 6%, transparent),
-    0 2px 6px color-mix(in srgb, currentColor 5%, transparent) !important;
+  border: 1px solid color-mix(in srgb, currentColor 9.5%, transparent) !important;
+  background-color: var(--gb-md-code-bg) !important;
+  box-shadow: 0 1px 2px color-mix(in srgb, currentColor 3.5%, transparent) !important;
   overflow-x: auto !important;
   overflow-y: hidden;
   max-width: 100%;
@@ -181,12 +189,11 @@ ${MD_ROOT} pre:has(> div)${NOT_EDITOR_OR_HUD} {
   max-width: 100%;
 }
 
-${MD_ROOT} pre${NOT_EDITOR_OR_HUD} > div:is(.border, .bg-muted, [class*="rounded"]) {
+${MD_ROOT} pre${NOT_EDITOR_OR_HUD} > div:is(.border, .bg-muted, [class*="rounded"], .code-block) {
   border-radius: 10px !important;
-  border: 1px solid color-mix(in srgb, currentColor 13%, transparent) !important;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, currentColor 6%, transparent),
-    0 2px 6px color-mix(in srgb, currentColor 5%, transparent) !important;
+  border: 1px solid color-mix(in srgb, currentColor 9.5%, transparent) !important;
+  background-color: var(--gb-md-code-bg) !important;
+  box-shadow: 0 1px 2px color-mix(in srgb, currentColor 3.5%, transparent) !important;
   overflow: visible;
 }
 
@@ -195,14 +202,21 @@ ${MD_ROOT} pre${NOT_EDITOR_OR_HUD} > div > div.border-b:first-child {
   top: 0 !important;
   z-index: 2;
   border-radius: 9px 9px 0 0 !important;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 11%, transparent) !important;
+  background-color: var(--gb-md-code-hdr-bg) !important;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 7.5%, transparent) !important;
   backdrop-filter: blur(8px);
 }
 
 ${MD_ROOT} pre${NOT_EDITOR_OR_HUD} > div > div:nth-child(2) {
+  background-color: transparent !important;
+  border-radius: 0 0 9px 9px !important;
   overflow-x: auto;
   scrollbar-width: thin;
   contain: layout style;
+}
+
+${MD_ROOT} pre${NOT_EDITOR_OR_HUD} > div > div:nth-child(2) > :is(pre, code, .code-block, .shiki, div:not(.code-line)) {
+  background-color: transparent !important;
 }
 
 ${MD_ROOT} pre${NOT_EDITOR_OR_HUD} > code {

@@ -66,11 +66,15 @@ export async function runMdPolishAndHudModesChecks(ctx) {
       const richCard = document.createElement('div');
       richCard.id = 'gb-md-rich-pre-card';
       richCard.className = 'border bg-muted';
+      richCard.style.backgroundColor = 'rgb(210, 210, 210)';
       const richHdr = document.createElement('div');
       richHdr.id = 'gb-md-rich-pre-hdr';
       richHdr.className = 'border-b';
+      richHdr.style.backgroundColor = 'rgb(200, 200, 200)';
       richHdr.textContent = 'ts';
       const richBody = document.createElement('div');
+      richBody.id = 'gb-md-rich-pre-body';
+      richBody.style.backgroundColor = 'rgb(215, 215, 215)';
       const richCode = document.createElement('code');
       richCode.textContent = 'const y = 2;';
       richBody.appendChild(richCode);
@@ -304,7 +308,10 @@ export async function runMdPolishAndHudModesChecks(ctx) {
           chatPreRadius: parseFloat(cs('gb-md-pre').borderTopLeftRadius),
           richPrePad: parseFloat(cs('gb-md-rich-pre').paddingTop),
           richPreCardRadius: parseFloat(cs('gb-md-rich-pre-card').borderTopLeftRadius),
+          richPreCardBg: cs('gb-md-rich-pre-card').backgroundColor,
           richPreHdrPos: cs('gb-md-rich-pre-hdr').position,
+          richPreHdrBg: cs('gb-md-rich-pre-hdr').backgroundColor,
+          richPreBodyBg: cs('gb-md-rich-pre-body').backgroundColor,
           chatBqBorder: parseFloat(cs('gb-md-bq').borderLeftWidth),
           alertBorder: parseFloat(cs('gb-md-alert').borderLeftWidth),
           alertTipColor: cs('gb-md-alert-tip-title').color,
@@ -358,6 +365,21 @@ export async function runMdPolishAndHudModesChecks(ctx) {
         afterOn.richPreHdrPos,
         'sticky',
         `wrapped rich pre header should be sticky, got ${afterOn.richPreHdrPos}`,
+      );
+      assert.notEqual(
+        afterOn.richPreCardBg,
+        'rgb(210, 210, 210)',
+        `wrapped rich pre card must override heavy host bg-muted, got ${afterOn.richPreCardBg}`,
+      );
+      assert.notEqual(
+        afterOn.richPreHdrBg,
+        'rgb(200, 200, 200)',
+        `wrapped rich pre header must use refined header tint, got ${afterOn.richPreHdrBg}`,
+      );
+      assert.equal(
+        afterOn.richPreBodyBg,
+        'rgba(0, 0, 0, 0)',
+        `wrapped rich pre body wrapper must stay transparent over card surface, got ${afterOn.richPreBodyBg}`,
       );
       assert.ok(afterOn.chatBqBorder >= 2, `expected blockquote left bar, got ${afterOn.chatBqBorder}`);
       assert.ok(afterOn.alertBorder >= 2, `expected markdown-alert left bar, got ${afterOn.alertBorder}`);
