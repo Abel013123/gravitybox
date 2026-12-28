@@ -70,12 +70,52 @@ final class AppUpdateManager {
     var downloadTask: Task<Void, Never>?
     var installationInFlight = false
     var pendingInstallAfterDownload = false
+    var isInstallLocked: Bool {
+        if installationInFlight { return true }
+        if case .installing = state { return true }
+        return false
+    }
     var cleanupInFlight = false
     var launchCleanupCompleted = false
     var launchAcknowledgeAttempted = false
+    private var didLoadBuildInfo = false
+    private var cachedBuildInfo: [String: Any]?
+    private var didLoadPackageVersion = false
+    private var cachedPackageVersion: String?
 
     init(app: Assistant) {
         self.app = app
+    }
+
+    private func loadBuildInfo() -> [String: Any]? {
+        if didLoadBuildInfo { return cachedBuildInfo }
+        didLoadBuildInfo = true
+        let infoURLs = [
+            app.resources.appendingPathComponent("build-info.json"),
+            Bundle.main.resourceURL?.appendingPathComponent("build-info.json")
+        ].compactMap { $0 }
+        for infoURL in infoURLs {
+            if let data = try? Data(contentsOf: infoURL),
+               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                cachedBuildInfo = info
+                return info
+            }
+        }
+        return nil
+    }
+
+    private func loadPackageVersionFallback() -> String? {
+        if didLoadPackageVersion { return cachedPackageVersion }
+        didLoadPackageVersion = true
+        let pkgURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("package.json")
+        if let data = try? Data(contentsOf: pkgURL),
+           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let ver = (info["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ver.isEmpty {
+            cachedPackageVersion = Self.normalizeVersion(ver)
+            return cachedPackageVersion
+        }
+        return nil
     }
 
     var currentVersion: String {
@@ -83,18 +123,13 @@ final class AppUpdateManager {
            !bundleVer.isEmpty {
             return bundleVer
         }
-        let candidateURLs: [URL?] = [
-            app.resources.appendingPathComponent("build-info.json"),
-            Bundle.main.resourceURL?.appendingPathComponent("build-info.json"),
-            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("package.json")
-        ]
-        for url in candidateURLs.compactMap({ $0 }) {
-            if let data = try? Data(contentsOf: url),
-               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let ver = (info["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !ver.isEmpty {
-                return Self.normalizeVersion(ver)
-            }
+        if let info = loadBuildInfo(),
+           let ver = (info["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ver.isEmpty {
+            return Self.normalizeVersion(ver)
+        }
+        if let pkgVer = loadPackageVersionFallback() {
+            return pkgVer
         }
         return "1.4.5"
     }
@@ -104,21 +139,13 @@ final class AppUpdateManager {
         if buildStr.lowercased().hasPrefix("build ") {
             buildStr = String(buildStr.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let infoURLs = [
-            app.resources.appendingPathComponent("build-info.json"),
-            Bundle.main.resourceURL?.appendingPathComponent("build-info.json")
-        ].compactMap { $0 }
-        for infoURL in infoURLs {
-            if let data = try? Data(contentsOf: infoURL),
-               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if buildStr.isEmpty, let buildNum = info["build"] ?? info["buildNumber"] {
-                    buildStr = "\(buildNum)"
-                }
-                if let rev = (info["revision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !rev.isEmpty, !buildStr.contains(rev) {
-                    buildStr = buildStr.isEmpty ? rev : "\(buildStr) · \(rev)"
-                }
-                break
+        if let info = loadBuildInfo() {
+            if buildStr.isEmpty, let buildNum = info["build"] ?? info["buildNumber"] {
+                buildStr = "\(buildNum)"
+            }
+            if let rev = (info["revision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rev.isEmpty, !buildStr.contains(rev) {
+                buildStr = buildStr.isEmpty ? rev : "\(buildStr) · \(rev)"
             }
         }
         return buildStr.isEmpty ? "10405" : buildStr
@@ -433,7 +460,7 @@ final class AppUpdateManager {
                 let publishedRaw = (json["published_at"] as? String) ?? ""
                 let publishedDate = publishedRaw.count >= 10 ? String(publishedRaw.prefix(10)) : L10n.t("update.latest_build", fallback: "最新构建")
                 let parsedHtmlURL = Self.httpsURL(from: json["html_url"] as? String)
-                let htmlURL = parsedHtmlURL?.host?.lowercased() == "github.com" ? parsedHtmlURL! : Self.releasesPageURL
+                let htmlURL = (parsedHtmlURL?.host?.lowercased() == "github.com" ? parsedHtmlURL : nil) ?? Self.releasesPageURL
 
                 let effectiveTag = tagName.isEmpty ? "v\(remoteVersion)" : tagName
                 let assetList = (json["assets"] as? [[String: Any]]) ?? []

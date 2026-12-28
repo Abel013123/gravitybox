@@ -206,12 +206,23 @@ export class UsageLedger {
             }
             this.activeRequestCount += 1;
             try {
-                const needsRecoveryLease = hasPendingV3MigrationArtifacts(this.path);
-                if (!USAGE_LEDGER_LEASELESS_READ_OPERATIONS.has(operation) || needsRecoveryLease) {
+                const runWithLease = async () => {
                     await mkdir(this.stateDir, { recursive: true, mode: 0o700 });
                     return await withProcessLease(this.path + '.lock', () => runWithTerminateBarrier(true));
+                };
+                const needsRecoveryLease = hasPendingV3MigrationArtifacts(this.path);
+                if (!USAGE_LEDGER_LEASELESS_READ_OPERATIONS.has(operation) || needsRecoveryLease) {
+                    return await runWithLease();
                 }
-                return await runWithTerminateBarrier(false);
+                try {
+                    return await runWithTerminateBarrier(false);
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    if (msg.includes('[GB_MIGRATION_IN_PROGRESS]') || hasPendingV3MigrationArtifacts(this.path)) {
+                        return await runWithLease();
+                    }
+                    throw err;
+                }
             } finally {
                 this.activeRequestCount = Math.max(0, this.activeRequestCount - 1);
                 if (this.activeRequestCount === 0 && !this.inflight && this.worker && !this.closed) {
@@ -300,6 +311,7 @@ export class UsageLedger {
                     this.destroyWorker(new Error(bt('ledger.err.timeout')));
                 }
             }, timeoutMs);
+            timer.unref?.();
             this.inflight = {
                 id,
                 resolve: (value: unknown) => resolve(value as T),
@@ -316,7 +328,15 @@ export class UsageLedger {
                 options,
                 hasProcessLease,
             };
-            worker.postMessage(message);
+            try {
+                worker.postMessage(message);
+            } catch (postErr) {
+                clearTimeout(timer);
+                if (this.inflight?.id === id) {
+                    this.inflight = null;
+                }
+                reject(postErr);
+            }
         });
     }
     load(control?: LedgerRequestControl): Promise<LedgerEvent[]> {
@@ -495,7 +515,7 @@ export class UsageLedger {
         return this.request('query-annual-report', undefined, options, control);
     }
 
-    private async drainAndTerminateWorker(timeoutMs: number, markClosed: boolean): Promise<void> {
+    private async drainAndTerminateWorker(timeoutMs: number, markClosed: boolean, queueToDrain: Promise<unknown> = this.workerQueue): Promise<void> {
         if (markClosed) {
             this.closed = true;
         }
@@ -503,7 +523,7 @@ export class UsageLedger {
         let queueTimer: NodeJS.Timeout | undefined;
         try {
             await Promise.race([
-                this.workerQueue.catch(() => {}),
+                queueToDrain.catch(() => {}),
                 new Promise<void>((resolve) => {
                     queueTimer = setTimeout(resolve, waitMs);
                     queueTimer.unref?.();
@@ -535,7 +555,18 @@ export class UsageLedger {
     /** Recycle the active worker after an external restore while keeping the UsageLedger instance usable. */
     async recycleWorker(timeoutMs = 1000): Promise<void> {
         if (this.closed) return;
-        await this.drainAndTerminateWorker(timeoutMs, false);
+        let releaseBarrier!: () => void;
+        const barrierReady = new Promise<void>((resolve) => {
+            releaseBarrier = resolve;
+        });
+        const prevQueue = this.workerQueue;
+        const holdBarrier = () => barrierReady;
+        this.workerQueue = prevQueue.then(holdBarrier, holdBarrier);
+        try {
+            await this.drainAndTerminateWorker(timeoutMs, false, prevQueue);
+        } finally {
+            releaseBarrier();
+        }
     }
 
     /** Drain queued ledger mutations up to `timeoutMs` and terminate the worker cleanly. */

@@ -238,8 +238,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
     var lastAutoRestartAt = Date.distantPast
     var selfHealingPending = false
     var pendingLanguageTarget: String?
+    var rollbackLanguageTarget: String?
+    var rollbackLanguageLocale: String?
+    var rollbackLanguageStatusConfigured: String?
+    var rollbackLanguageStatusLocale: String?
+    var rollbackLanguageStatusMode: String?
     var languageCommandGeneration = 0
     var pendingHudTarget: Bool?
+    var rollbackHudConfigValue: Bool?
+    var rollbackHudStatusValue: Bool?
     var hudCommandGeneration = 0
     var pendingLocalizedRebuildAfterMaintenance = false
     var nextRecoveryAt = Date.distantPast
@@ -247,6 +254,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
     var confirmSwitchForTesting: ((String, @escaping (Bool) -> Void) -> Void)?
     #endif
     var quotaRefreshing = false
+    var quotaRefreshGeneration = 0
+    var lastObservedBackendPid: Int32?
     var refreshingAccountIds = Set<String>()
     var quotaRefreshError: String?
     var quotaRefreshPollTimer: Timer?
@@ -350,7 +359,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
         #if NATIVE_UI_TEST
         if let path = ProcessInfo.processInfo.environment["GRAVITYBOX_UI_RESOURCES"] { return URL(fileURLWithPath: path) }
         #endif
-        return Bundle.main.resourceURL!
+        return Bundle.main.resourceURL ?? Bundle.main.bundleURL
     }
     #if NATIVE_UI_TEST
     var openedApplications = 0
@@ -665,9 +674,12 @@ public enum GravityBoxEntrypoint {
         let app = NSApplication.shared
         let customState = ProcessInfo.processInfo.environment["GRAVITYBOX_STATE_DIR"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let delegate = (customState != nil && !customState!.isEmpty)
-            ? Assistant(state: URL(fileURLWithPath: customState!, isDirectory: true))
-            : Assistant()
+        let delegate: Assistant
+        if let customState, !customState.isEmpty {
+            delegate = Assistant(state: URL(fileURLWithPath: customState, isDirectory: true))
+        } else {
+            delegate = Assistant()
+        }
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }

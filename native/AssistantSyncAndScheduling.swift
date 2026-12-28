@@ -332,6 +332,9 @@ extension Assistant {
                 if raw["environments"] == nil, let topEnvs = value["environments"] { raw["environments"] = topEnvs }
                 if raw["environmentsRevision"] == nil, let topEnvRev = value["environmentsRevision"] { raw["environmentsRevision"] = topEnvRev }
                 if raw["focusedEnvironmentId"] == nil, let topFocused = value["focusedEnvironmentId"] { raw["focusedEnvironmentId"] = topFocused }
+                if let pid = (raw["pid"] as? NSNumber)?.int32Value ?? self.bridge.ownedPID {
+                    self.lastObservedBackendPid = pid
+                }
                 self.statusValue=self.mergeStatusSnapshot(raw, previous:self.statusValue)
                 let incomingEnvRev = (raw["environmentsRevision"] as? NSNumber)?.intValue ?? (raw["environmentsRevision"] as? Int)
                 if raw["environments"] != nil {
@@ -340,10 +343,11 @@ extension Assistant {
                 }
                 let incomingFocusedEnv = (raw["focusedEnvironmentId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let incomingFocusedKey = (raw["focusedContextKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let hasChangedFocusedEnv = incomingFocusedEnv.map { !$0.isEmpty && $0 != self.focusedEnvironmentId } ?? false
                 let shouldSyncEnvironments = raw["environments"] != nil
                     || raw["remoteSessions"] != nil
                     || (incomingEnvRev != nil && incomingEnvRev != prevEnvironmentsRevision)
-                    || (incomingFocusedEnv != nil && !incomingFocusedEnv!.isEmpty && incomingFocusedEnv != self.focusedEnvironmentId)
+                    || hasChangedFocusedEnv
                     || (incomingFocusedKey != nil && incomingFocusedKey != prevFocusedContextKey)
                 if shouldSyncEnvironments {
                     self.syncEnvironmentsFromPayload(raw, notifyUI: true, notifyMenuPanel: false)
@@ -597,9 +601,14 @@ extension Assistant {
                 guard let data = try? Data(contentsOf: statusURL),
                       let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.bridge.ownedPID == nil || (raw["pid"] as? NSNumber)?.int32Value == self.bridge.ownedPID else { return }
+                    let rawPid = (raw["pid"] as? NSNumber)?.int32Value
+                    guard let self, self.bridge.ownedPID == nil || rawPid == self.bridge.ownedPID else { return }
                     let rawTaskRev = raw["taskRevision"] as? Int ?? 0
-                    if self.reachable && rawTaskRev < self.statusValue.taskRevision { return }
+                    let pidChanged = rawPid != nil && self.lastObservedBackendPid != nil && rawPid != self.lastObservedBackendPid
+                    if self.reachable && !pidChanged && rawTaskRev < self.statusValue.taskRevision { return }
+                    if let rawPid {
+                        self.lastObservedBackendPid = rawPid
+                    }
                     let wasReachable = self.reachable
                     let taskChanged = self.statusValue.taskRevision != rawTaskRev
                     let prevRemoteSyncRevision = self.statusValue.remoteSyncRevision

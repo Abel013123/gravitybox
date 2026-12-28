@@ -48,10 +48,20 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     observeQuotaIdentityPair(state, ev.account_id, ev.account_email_lower);
   }
 
-  const evReadSaved = ev.cache_read_saved_usd !== undefined ? ev.cache_read_saved_usd : ev.cache_saved_usd;
-  const evReadPremium = ev.cache_read_premium_usd !== undefined ? ev.cache_read_premium_usd : 0;
-  const evWriteSaved = ev.cache_write_saved_usd !== undefined ? ev.cache_write_saved_usd : 0;
-  const evWritePremium = ev.cache_write_premium_usd !== undefined ? ev.cache_write_premium_usd : 0;
+  const finiteNonNeg = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const evTotalTokens = finiteNonNeg(ev.total_tokens);
+  const evInputTokens = finiteNonNeg(ev.input_tokens);
+  const evOutputTokens = finiteNonNeg(ev.output_tokens);
+  const evCachedTokens = finiteNonNeg(ev.cached_tokens);
+  const evCacheWriteTokens = finiteNonNeg(ev.cache_write_tokens);
+  const evUsd = finiteNonNeg(ev.usd);
+  const evReadSaved = finiteNonNeg(ev.cache_read_saved_usd !== undefined ? ev.cache_read_saved_usd : ev.cache_saved_usd);
+  const evReadPremium = finiteNonNeg(ev.cache_read_premium_usd);
+  const evWriteSaved = finiteNonNeg(ev.cache_write_saved_usd);
+  const evWritePremium = finiteNonNeg(ev.cache_write_premium_usd);
 
   // 1. Feed bucketed quota cycle matchers (cycle_start_sec may precede range start by up to 7d)
   // D15 + E03: Within the same (canonical account, pool_key, window_kind), attribute each event to AT MOST ONE cycle
@@ -68,12 +78,12 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
       account_id: ev.account_id,
       account_email_lower: ev.account_email_lower,
       streaming_duration_seconds: ev.streaming_duration_seconds,
-      total_tokens: ev.total_tokens,
-      input_tokens: ev.input_tokens,
-      cached_tokens: ev.cached_tokens,
-      cache_write_tokens: ev.cache_write_tokens,
+      total_tokens: evTotalTokens,
+      input_tokens: evInputTokens,
+      cached_tokens: evCachedTokens,
+      cache_write_tokens: evCacheWriteTokens,
       priced: ev.priced,
-      usd: ev.usd,
+      usd: evUsd,
       readSaved: evReadSaved + evWriteSaved,
       writePremium: evWritePremium + evReadPremium,
     };
@@ -112,7 +122,7 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     const envId = envKind === 'local' ? 'local' : (ev.env_id || '').trim();
     if (envId) {
       const existing = state.envWindowTotals.get(envId);
-      const tok = Math.max(0, Number(ev.total_tokens) || 0);
+      const tok = evTotalTokens;
       if (existing) {
         existing.total_tokens += tok;
         existing.request_count += 1;
@@ -136,7 +146,7 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     }
     // D14: Record pre-window prompt-bearing sessions (within the same account+env filter) so continuation
     // prompts inside the window are counted as warm rather than cold starts.
-    const prePromptTokens = ev.input_tokens + ev.cached_tokens + ev.cache_write_tokens;
+    const prePromptTokens = evInputTokens + evCachedTokens + evCacheWriteTokens;
     if (prePromptTokens > 0) {
       const preSk = resolveScopedSessionKey(ev);
       if (preSk) state.preWindowPromptSessionKeys.add(preSk);
@@ -150,15 +160,15 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
   const isDeepEffort = effort !== null && DEEP_THINKING_EFFORTS.has(effort);
 
   state.totalRequests += 1;
-  state.totalTokens += ev.total_tokens;
-  state.totalInputTokens += ev.input_tokens;
-  state.totalOutputTokens += ev.output_tokens;
-  state.totalCachedTokens += ev.cached_tokens;
-  state.totalCacheWriteTokens += ev.cache_write_tokens;
+  state.totalTokens += evTotalTokens;
+  state.totalInputTokens += evInputTokens;
+  state.totalOutputTokens += evOutputTokens;
+  state.totalCachedTokens += evCachedTokens;
+  state.totalCacheWriteTokens += evCacheWriteTokens;
   if (ev.priced) {
     state.pricedRequests += 1;
-    state.pricedTokens += ev.total_tokens;
-    state.totalUsd += ev.usd;
+    state.pricedTokens += evTotalTokens;
+    state.totalUsd += evUsd;
     state.totalCacheReadSavedUsd += evReadSaved;
     state.totalCacheReadPremiumUsd += evReadPremium;
     state.totalCacheWriteSavedUsd += evWriteSaved;
@@ -170,32 +180,32 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
       ev.cache_write_usd !== undefined
     ) {
       state.hasAnyCostBreakdown = true;
-      state.totalInputUsd += ev.input_usd ?? 0;
-      state.totalOutputUsd += ev.output_usd ?? 0;
-      state.totalCacheReadUsd += ev.cache_read_usd ?? 0;
-      state.totalCacheWriteUsd += ev.cache_write_usd ?? 0;
+      state.totalInputUsd += finiteNonNeg(ev.input_usd);
+      state.totalOutputUsd += finiteNonNeg(ev.output_usd);
+      state.totalCacheReadUsd += finiteNonNeg(ev.cache_read_usd);
+      state.totalCacheWriteUsd += finiteNonNeg(ev.cache_write_usd);
     }
   } else {
     state.unpricedRequests += 1;
-    state.unpricedTokens += ev.total_tokens;
+    state.unpricedTokens += evTotalTokens;
     state.unpricedModels.add(baseModel);
   }
 
   if (ev.account_type === 'consumer') {
-    state.consumerTokens += ev.total_tokens;
-    if (ev.priced) state.consumerUsd += ev.usd;
+    state.consumerTokens += evTotalTokens;
+    if (ev.priced) state.consumerUsd += evUsd;
   } else if (ev.account_type === 'enterprise_vertex') {
-    state.enterpriseVertexTokens += ev.total_tokens;
-    if (ev.priced) state.enterpriseVertexUsd += ev.usd;
+    state.enterpriseVertexTokens += evTotalTokens;
+    if (ev.priced) state.enterpriseVertexUsd += evUsd;
   }
 
   if (ev.timestamp < state.minTs) state.minTs = ev.timestamp;
   if (ev.timestamp > state.maxTs) state.maxTs = ev.timestamp;
 
-  const promptTokens = ev.input_tokens + ev.cached_tokens + ev.cache_write_tokens;
+  const promptTokens = evInputTokens + evCachedTokens + evCacheWriteTokens;
   if (promptTokens > 0) {
     state.promptRequests += 1;
-    if ((ev.cached_tokens / promptTokens) * 100 >= CACHE_HIT_TARGET_PCT) {
+    if ((evCachedTokens / promptTokens) * 100 >= CACHE_HIT_TARGET_PCT) {
       state.highCacheHitRequests += 1;
     }
     const pBucketKey: PromptSizeBucket['id'] =
@@ -208,7 +218,7 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
             : 'gt_200k';
     state.promptSizeCounts[pBucketKey].requests += 1;
     state.promptSizeCounts[pBucketKey].tokens += promptTokens;
-    state.promptSizeCounts[pBucketKey].cachedTokens += ev.cached_tokens;
+    state.promptSizeCounts[pBucketKey].cachedTokens += evCachedTokens;
   }
 
   const bucketKey = state.granularity === 'day'
@@ -238,13 +248,13 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     state.computeBuckets.set(bucketKey, cb);
   }
   if (ev.priced) {
-    cb.usd += ev.usd;
+    cb.usd += evUsd;
     cb.cacheReadSavedUsd += evReadSaved + evWriteSaved;
     cb.cacheWritePremiumUsd += evWritePremium + evReadPremium;
-    cb.pricedTokens += ev.total_tokens;
+    cb.pricedTokens += evTotalTokens;
     cb.pricedRequests += 1;
   }
-  cb.tokens += ev.total_tokens;
+  cb.tokens += evTotalTokens;
   cb.requests += 1;
 
   let cacheB = state.cacheBuckets.get(bucketKey);
@@ -252,9 +262,9 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     cacheB = { label: bucketLabel, cached: 0, cacheWrite: 0, uncachedInput: 0, prompt: 0, requests: 0, promptRequests: 0 };
     state.cacheBuckets.set(bucketKey, cacheB);
   }
-  cacheB.cached += ev.cached_tokens;
-  cacheB.cacheWrite += ev.cache_write_tokens;
-  cacheB.uncachedInput += ev.input_tokens;
+  cacheB.cached += evCachedTokens;
+  cacheB.cacheWrite += evCacheWriteTokens;
+  cacheB.uncachedInput += evInputTokens;
   cacheB.prompt += promptTokens;
   cacheB.requests += 1;
   if (promptTokens > 0) cacheB.promptRequests += 1;
@@ -266,8 +276,8 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     state.dailyMap.set(dt.dayKey, dayRow);
   }
   dayRow.requests += 1;
-  dayRow.tokens += ev.total_tokens;
-  dayRow.modelTokens.set(baseModel, (dayRow.modelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+  dayRow.tokens += evTotalTokens;
+  dayRow.modelTokens.set(baseModel, (dayRow.modelTokens.get(baseModel) ?? 0) + evTotalTokens);
 
   // Monthly evolution
   let moEvo = state.monthlyEvolutionMap.get(dt.monthKey);
@@ -275,33 +285,33 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     moEvo = { month: dt.monthKey, tokens: 0, requests: 0, cached: 0, prompt: 0, deepEffortRequests: 0, modelTokens: new Map() };
     state.monthlyEvolutionMap.set(dt.monthKey, moEvo);
   }
-  moEvo.tokens += ev.total_tokens;
+  moEvo.tokens += evTotalTokens;
   moEvo.requests += 1;
-  moEvo.cached += ev.cached_tokens;
+  moEvo.cached += evCachedTokens;
   moEvo.prompt += promptTokens;
   if (isDeepEffort) moEvo.deepEffortRequests += 1;
-  moEvo.modelTokens.set(baseModel, (moEvo.modelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+  moEvo.modelTokens.set(baseModel, (moEvo.modelTokens.get(baseModel) ?? 0) + evTotalTokens);
 
   const hour = dt.hour;
   const dow = dt.dow;
   const isWeekend = dow === 0 || dow === 6;
   state.hourlyRequests[hour]! += 1;
-  state.hourlyTokens[hour]! += ev.total_tokens;
+  state.hourlyTokens[hour]! += evTotalTokens;
   state.heatmapRequests[dow]![hour]! += 1;
-  state.heatmapTokens[dow]![hour]! += ev.total_tokens;
+  state.heatmapTokens[dow]![hour]! += evTotalTokens;
 
   if (isWeekend) {
     state.weekendDates.add(dt.dayKey);
     state.weekendRequests += 1;
     state.weekendHourlyRequests[hour]! += 1;
     if (isDeepEffort) state.weekendDeepEffortRequests += 1;
-    state.weekendModelTokens.set(baseModel, (state.weekendModelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+    state.weekendModelTokens.set(baseModel, (state.weekendModelTokens.get(baseModel) ?? 0) + evTotalTokens);
   } else {
     state.weekdayDates.add(dt.dayKey);
     state.weekdayRequests += 1;
     state.weekdayHourlyRequests[hour]! += 1;
     if (isDeepEffort) state.weekdayDeepEffortRequests += 1;
-    state.weekdayModelTokens.set(baseModel, (state.weekdayModelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+    state.weekdayModelTokens.set(baseModel, (state.weekdayModelTokens.get(baseModel) ?? 0) + evTotalTokens);
   }
 
   // Order-independent bitmask for late-night (23:00-04:59) & early-bird (05:00-07:59)
@@ -362,20 +372,20 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     };
     state.modelTotals.set(baseModel, mRow);
   }
-  mRow.tokens += ev.total_tokens;
+  mRow.tokens += evTotalTokens;
   if (ev.priced) {
-    mRow.pricedTokens += ev.total_tokens;
+    mRow.pricedTokens += evTotalTokens;
     mRow.pricedRequests += 1;
   }
-  mRow.outputTokens += ev.output_tokens;
+  mRow.outputTokens += evOutputTokens;
   mRow.requests += 1;
   if (promptTokens > 0) mRow.promptRequests += 1;
-  if (ev.priced) mRow.usd += ev.usd;
-  mRow.cached += ev.cached_tokens;
-  mRow.cacheWrite += ev.cache_write_tokens;
-  mRow.uncachedInput += ev.input_tokens;
+  if (ev.priced) mRow.usd += evUsd;
+  mRow.cached += evCachedTokens;
+  mRow.cacheWrite += evCacheWriteTokens;
+  mRow.uncachedInput += evInputTokens;
   mRow.prompt += promptTokens;
-  if (ev.env_kind === 'ssh') mRow.sshTokens += ev.total_tokens;
+  if (ev.env_kind === 'ssh') mRow.sshTokens += evTotalTokens;
   if (LATE_NIGHT_HOURS.has(hour)) mRow.nightRequests += 1;
 
   const trendKey = state.trendGranularity === 'week' ? dt.weekKey : dt.monthKey;
@@ -385,9 +395,9 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     tBucket = { label: trendLabel, total: 0, requests: 0, byModel: new Map() };
     state.modelTrendBuckets.set(trendKey, tBucket);
   }
-  tBucket.total += ev.total_tokens;
+  tBucket.total += evTotalTokens;
   tBucket.requests += 1;
-  tBucket.byModel.set(baseModel, (tBucket.byModel.get(baseModel) ?? 0) + ev.total_tokens);
+  tBucket.byModel.set(baseModel, (tBucket.byModel.get(baseModel) ?? 0) + evTotalTokens);
 
   const effortKey = effort ?? 'default';
   let eRow = state.effortMap.get(effortKey);
@@ -396,7 +406,7 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
     state.effortMap.set(effortKey, eRow);
   }
   eRow.requests += 1;
-  eRow.tokens += ev.total_tokens;
+  eRow.tokens += evTotalTokens;
 
   if (effort !== null) {
     state.taggedEffortRequests += 1;
@@ -416,7 +426,7 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
 
   // Velocity & TTFT aligned 100% to src/usage-speed.ts
   const speedInput = {
-    output_tokens: ev.output_tokens,
+    output_tokens: evOutputTokens,
     streaming_duration_seconds: ev.streaming_duration_seconds ?? undefined,
   };
   const validSpeed = computeEventOutputTps(speedInput) !== null;
@@ -428,7 +438,7 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
 
   const effortGroup = isDeepEffort ? state.effortSpeed.deep : state.effortSpeed.standard;
   effortGroup.requests += 1;
-  effortGroup.outputTokens += ev.output_tokens;
+  effortGroup.outputTokens += evOutputTokens;
 
   if (validSpeed || validTtft) {
     let vBucket = state.velocityBuckets.get(bucketKey);
@@ -518,16 +528,16 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
       state.sessions.set(sessionKey, sess);
     }
     sess.turns += 1;
-    sess.tokens += ev.total_tokens;
-    if (ev.priced) sess.usd += ev.usd;
+    sess.tokens += evTotalTokens;
+    if (ev.priced) sess.usd += evUsd;
     sess.promptTokens += promptTokens;
-    sess.cachedTokens += ev.cached_tokens;
+    sess.cachedTokens += evCachedTokens;
     if (ev.timestamp < sess.firstTs) {
       sess.firstTs = ev.timestamp;
       sess.isWeekend = isWeekend;
     }
     if (ev.timestamp > sess.lastTs) sess.lastTs = ev.timestamp;
-    sess.modelTokens.set(baseModel, (sess.modelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+    sess.modelTokens.set(baseModel, (sess.modelTokens.get(baseModel) ?? 0) + evTotalTokens);
     if (typeof ev.turn_index === 'number' && Number.isSafeInteger(ev.turn_index) && ev.turn_index > 0) {
       if (!sess.turnTasks) sess.turnTasks = new Map();
       let tt = sess.turnTasks.get(ev.turn_index);
@@ -546,10 +556,10 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
         sess.turnTasks.set(ev.turn_index, tt);
       }
       tt.llmSteps += 1;
-      tt.tokens += ev.total_tokens;
-      if (ev.priced) tt.usd += ev.usd;
+      tt.tokens += evTotalTokens;
+      if (ev.priced) tt.usd += evUsd;
       if (ev.timestamp > tt.lastTs) tt.lastTs = ev.timestamp;
-      tt.modelTokens.set(baseModel, (tt.modelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+      tt.modelTokens.set(baseModel, (tt.modelTokens.get(baseModel) ?? 0) + evTotalTokens);
       if (
         typeof ev.turn_active_seconds === 'number' &&
         Number.isFinite(ev.turn_active_seconds) &&
@@ -583,8 +593,8 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
           model: baseModel,
           effort,
           promptTokens,
-          cachedTokens: ev.cached_tokens,
-          cacheWriteTokens: ev.cache_write_tokens,
+          cachedTokens: evCachedTokens,
+          cacheWriteTokens: evCacheWriteTokens,
         });
         state.totalStoredSessionEvents += 1;
         // P1-02: In non-grouped mode, retain a generous soft buffer while streaming so an overflowing
@@ -605,12 +615,12 @@ export function addEventToState(state: InsightsAccumulatorState, ev: InsightEven
   }
 
   if (ev.env_kind === 'ssh') {
-    state.sshTokens += ev.total_tokens;
+    state.sshTokens += evTotalTokens;
     state.sshRequests += 1;
     if (ev.env_id) state.sshHostIds.add(ev.env_id);
-    state.sshModelTokens.set(baseModel, (state.sshModelTokens.get(baseModel) ?? 0) + ev.total_tokens);
+    state.sshModelTokens.set(baseModel, (state.sshModelTokens.get(baseModel) ?? 0) + evTotalTokens);
   } else {
-    state.localTokens += ev.total_tokens;
+    state.localTokens += evTotalTokens;
     state.localRequests += 1;
   }
 }

@@ -197,7 +197,7 @@ extension Assistant {
         extendLifecycleAutoQuitSuppression(until: candidate)
     }
     @objc func checkForUpdatesFromMenu() {
-        if case .installing = updateManager.state {
+        if updateManager.isInstallLocked {
             #if !NATIVE_UI_TEST
             NSSound.beep()
             Design.activateApplicationForcingFront()
@@ -220,10 +220,7 @@ extension Assistant {
         cachePage?.dismissDetailPopover()
         closeMenuPopover()
         guard let window else { return }
-        let isInstallingUpdate: Bool = {
-            if case .installing = updateManager.state { return true }
-            return false
-        }()
+        let isInstallingUpdate = updateManager.isInstallLocked
         let isMaintenanceBusy = cachePage?.busy == true
         var safetyCounter = 0
         while let rootSheet = window.activeSheetWindow, safetyCounter < 8 {
@@ -256,6 +253,8 @@ extension Assistant {
         quotaRefreshTimer?.invalidate(); quotaRefreshTimer = nil
         quotaRefreshPollTimer?.invalidate(); quotaRefreshPollTimer = nil
         autoUpdateTimer?.invalidate(); autoUpdateTimer = nil
+        uiBootstrapSaveWorkItem?.cancel(); uiBootstrapSaveWorkItem = nil
+        updateManager.downloadTask?.cancel()
         removeQuotaScheduleObservers()
         if configSaveWorkItem != nil {
             configSaveWorkItem?.cancel()
@@ -305,9 +304,7 @@ extension Assistant {
     }
 
     private func isUpdateInstallLocked() -> Bool {
-        if updateManager.installationInFlight { return true }
-        if case .installing = updateManager.state { return true }
-        return false
+        updateManager.isInstallLocked
     }
 
     func performQuit() {
@@ -330,6 +327,8 @@ extension Assistant {
         quotaRefreshTimer?.invalidate(); quotaRefreshTimer = nil
         quotaRefreshPollTimer?.invalidate(); quotaRefreshPollTimer = nil
         autoUpdateTimer?.invalidate(); autoUpdateTimer = nil
+        uiBootstrapSaveWorkItem?.cancel(); uiBootstrapSaveWorkItem = nil
+        updateManager.downloadTask?.cancel()
         removeQuotaScheduleObservers()
         if configSaveWorkItem != nil {
             configSaveWorkItem?.cancel()
