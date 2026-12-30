@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { existsSync, lstatSync } from 'node:fs';
 import type {
+    ActivityHeatmapData,
     AvailableAccountUsageOption,
     AvailableEnvironmentUsageOption,
     DailyTokenUsage,
@@ -16,6 +17,7 @@ export interface CachedBaseSummary {
     all_time: TokenUsagePeriod;
     daily_trends: DailyTokenUsage[];
     today_hourly: HourlyTokenUsage[];
+    activity_heatmap?: ActivityHeatmapData;
     available_accounts: AvailableAccountUsageOption[];
     available_environments: AvailableEnvironmentUsageOption[];
     offlineSshHosts: string[];

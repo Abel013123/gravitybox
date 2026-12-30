@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { Script, runInNewContext } from 'node:vm';
+import { runInNewContext, Script } from 'node:vm';
 import { isDirectEntry } from './lib/common.mjs';
 
 /**
@@ -15,8 +15,10 @@ const HUD_RUNTIME_FILES = [
   'hud-format.js',
   'hud-clock.js',
   'hud-templates.js',
+  'hud-layout-mode.js',
   'hud-bootstrap.js',
   'hud-styles-bar.js',
+  'hud-styles-layout.js',
   'hud-styles-popover.js',
   'hud-styles.js',
   'hud-popover.js',
@@ -54,7 +56,7 @@ async function loadAndSyncHudI18n(rawHudI18nSource) {
   const sandbox = {};
   const evalCode = stripEsmForClassicRuntime(normalizedSource).replace(
     /\bconst\s+(HUD_FALLBACK_LOCALE|HUD_I18N)\b/g,
-    'var $1'
+    'var $1',
   );
   runInNewContext(evalCode, sandbox, { filename: 'hud-i18n-sync-check.js' });
   const runtimeHud = sandbox.HUD_I18N ?? {};
@@ -69,14 +71,14 @@ async function loadAndSyncHudI18n(rawHudI18nSource) {
       expectedKeys.some((key, index) => key !== actualKeys[index] || expected[key] !== actual[key])
     ) {
       throw new Error(
-        `runtime/hud-i18n.js (${locale}) 与 assets/i18n/${locale}.json#hud 不一致，请先同步双源 HUD 词条`
+        `runtime/hud-i18n.js (${locale}) 与 assets/i18n/${locale}.json#hud 不一致，请先同步双源 HUD 词条`,
       );
     }
   }
   const hudLiteral = JSON.stringify(jsonHud, null, 2);
   const replaced = normalizedSource.replace(
     /export\s+const\s+HUD_I18N\s*=\s*\{[\s\S]*?\n\};/,
-    `export const HUD_I18N = ${hudLiteral};`
+    `export const HUD_I18N = ${hudLiteral};`,
   );
   if (!replaced.includes(hudLiteral)) {
     throw new Error('未能在 runtime/hud-i18n.js 中定位 HUD_I18N 注入点');
@@ -90,7 +92,7 @@ export async function copyRuntime(distUrl = new URL('../dist/', import.meta.url)
       const raw = await readFile(new URL('../runtime/' + name, import.meta.url), 'utf8');
       const synced = name === 'hud-i18n.js' ? await loadAndSyncHudI18n(raw) : raw;
       return stripEsmForClassicRuntime(synced);
-    })
+    }),
   );
   const formatSource = await readFile(new URL('metric-format.js', distUrl), 'utf8').then(stripEsmForClassicRuntime);
   const hudBundle = `(function bootstrapGravityBoxHud() {\n'use strict';\n${formatSource}\n${hudSources.join('\n')}\n})();`;

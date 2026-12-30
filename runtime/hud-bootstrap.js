@@ -1,4 +1,5 @@
 import { normalizeHudLocale } from './hud-i18n.js';
+import { normalizeHudLayoutMode } from './hud-layout-mode.js';
 
 const HUD_BOOT_ALLOWED_ROUTE =
   /^(?:\/|\/(?:feeds|history|sidecars|customizations|automations|settings|settings-standalone|terminal-standalone|new-project|multi|artifact|s|chatski-connect)(?:\/.*)?|\/c(?:\/|\/(?:[0-9a-f-]{36}|_new)(?:\/.*)?)?|\/(?:forked|view|battle)\/.*)$/i;
@@ -36,6 +37,7 @@ export function resolveHudBootContext() {
       standalone: hudBoot.standalone === true,
       initialEnabled: hudBoot.hudEnabled !== false,
       initialLang,
+      initialLayoutMode: normalizeHudLayoutMode(hudBoot.hudLayoutMode),
       runtimeIdSig,
     };
   }
@@ -48,6 +50,7 @@ export function resolveHudBootContext() {
     standalone: false,
     initialEnabled: true,
     initialLang: normalizeHudLocale('zh-Hans'),
+    initialLayoutMode: normalizeHudLayoutMode(undefined),
     runtimeIdSig: 'runtime',
   };
 }

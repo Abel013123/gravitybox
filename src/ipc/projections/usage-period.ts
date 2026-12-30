@@ -59,7 +59,8 @@ export function projectDatabaseDiagnostics(
 export function projectSingleUsagePeriod(
   usage: TokenUsageSummary,
   periodInput: unknown,
-  environmentsSnapshot?: UsageProjectionEnvironmentsSnapshot
+  environmentsSnapshot?: UsageProjectionEnvironmentsSnapshot,
+  includeActivityHeatmap = true
 ) {
   const isCustomRequest = periodInput === 'custom';
   const p: TokenUsagePeriod = isCustomRequest
@@ -213,6 +214,7 @@ export function projectSingleUsagePeriod(
     custom_hourly,
     daily_trends,
     today_hourly,
+    activity_heatmap,
     ledger_snapshot: _ledgerSnapshot,
     environments: _summaryEnvironments,
     ...selectedSummary
@@ -262,6 +264,9 @@ export function projectSingleUsagePeriod(
     ...(periodInput === 'custom' && custom_range ? { customRange: custom_range, custom_range } : {}),
     dailyTrends: selectedTrends,
     todayHourly: selectedHourly,
+    ...(includeActivityHeatmap && activity_heatmap
+      ? { activity_heatmap, activityHeatmap: activity_heatmap }
+      : {}),
   };
 }
 
@@ -270,10 +275,10 @@ export function projectAllUsagePeriodSummaries(
   environmentsSnapshot?: UsageProjectionEnvironmentsSnapshot
 ) {
   return {
-    today: projectSingleUsagePeriod(usage, 'today', environmentsSnapshot),
-    '7d': projectSingleUsagePeriod(usage, '7d', environmentsSnapshot),
-    '30d': projectSingleUsagePeriod(usage, '30d', environmentsSnapshot),
-    all: projectSingleUsagePeriod(usage, 'all', environmentsSnapshot),
+    today: projectSingleUsagePeriod(usage, 'today', environmentsSnapshot, false),
+    '7d': projectSingleUsagePeriod(usage, '7d', environmentsSnapshot, false),
+    '30d': projectSingleUsagePeriod(usage, '30d', environmentsSnapshot, false),
+    all: projectSingleUsagePeriod(usage, 'all', environmentsSnapshot, false),
   };
 }
 

@@ -6,98 +6,94 @@ import { fileURLToPath } from 'node:url';
 import type { AccountsManager } from './accounts.js';
 import { detectInstalledChannels } from './application-target.js';
 import { loadBootstrapCliConfig, migrateLegacyInsidersConfig } from './bootstrap/cli-config.js';
-import { createIpcServer, prepareIpcTransport, type PreparedIpcTransport } from './bootstrap/ipc-server.js';
+import { createIpcServer, type PreparedIpcTransport, prepareIpcTransport } from './bootstrap/ipc-server.js';
 import { createRuntimePreferences } from './bootstrap/runtime-preferences.js';
 import {
-  createControllerAndRemoteRuntime,
-  createCoreDataServices,
   type ControllerAndRemoteRuntime,
   type CoreDataServices,
+  createControllerAndRemoteRuntime,
+  createCoreDataServices,
 } from './bootstrap/runtime-services.js';
 import {
+  type BackgroundSchedulersHandle,
   createStartQuotaRefreshTask,
   startBackgroundSchedulers,
-  type BackgroundSchedulersHandle,
 } from './bootstrap/schedulers.js';
 import type { Controller } from './controller.js';
 import { warnThrottled } from './diag-log.js';
 import { sanitizeError } from './files.js';
-import { runStateDirRetentionMaintenance } from './state-dir-retention.js';
 import { bt } from './i18n.js';
 import { request, sendIpcRequestToEndpoint } from './ipc/client.js';
 import type { IpcHandlerContext } from './ipc/context.js';
 import {
   buildDashboardAggregate,
-  refreshStandbyAccountViaRemoteSsh,
-  resolveUnsavedLiveSubscriptionTier,
   type DashboardAggregate,
   type DashboardAggregateDeps,
+  refreshStandbyAccountViaRemoteSsh,
+  resolveUnsavedLiveSubscriptionTier,
 } from './ipc/dashboard-aggregate.js';
+import { cancelReleaseUpdateDownloadIfLoaded } from './ipc/handlers/read-system.js';
 import { detectActivePbConversationWrite } from './ipc/pb-activity.js';
 import { canonicalPayload } from './ipc-idempotency.js';
-import {
-  mergeLiveQuotaWithSaved,
-  normalizeSubscriptionTier,
-  projectQuotaContract,
-} from './ipc-projections.js';
+import { mergeLiveQuotaWithSaved, normalizeSubscriptionTier, projectQuotaContract } from './ipc-projections.js';
 import { cleanupIpcSession, pathsEqual } from './platform/index.js';
 import {
+  type LiveIdeModelSnapshotEntry,
+  type LiveIdeModelsSnapshot,
   readInstalledAppBundleVersion,
   readValidLiveIdeModelsSnapshot,
   sanitizeLiveIdeModelsSnapshot,
-  type LiveIdeModelSnapshotEntry,
-  type LiveIdeModelsSnapshot,
 } from './pricing-catalog-runtime.js';
 import { acquireProcessLease, type ProcessLease } from './process-lock.js';
 import {
+  checkLatestGitHubRelease,
   GITHUB_LATEST_RELEASE_URL,
   GITHUB_RELEASES_PAGE_URL,
-  checkLatestGitHubRelease,
   type ReleaseUpdateCheckResult,
 } from './release-update-checker.js';
 import {
-  ReleaseUpdateDownloader,
   parseSha256SidecarText,
-  resolveWindowsUpdateCacheDir,
+  ReleaseUpdateDownloader,
   type ReleaseUpdateDownloadStatus,
+  resolveWindowsUpdateCacheDir,
 } from './release-update-downloader.js';
-import { cancelReleaseUpdateDownloadIfLoaded } from './ipc/handlers/read-system.js';
 import { isAutoQuotaRefreshMinutes, toRemoteQuotaCandidates } from './remote-env-coordinator.js';
 import { closeSqliteReadPool } from './sqlite-read.js';
+import { runStateDirRetentionMaintenance } from './state-dir-retention.js';
 
-export {
-  readInstalledAppBundleVersion,
-  readValidLiveIdeModelsSnapshot,
-  sanitizeLiveIdeModelsSnapshot,
-  isAutoQuotaRefreshMinutes,
-  mergeLiveQuotaWithSaved,
-  normalizeSubscriptionTier,
-  projectQuotaContract,
-  canonicalPayload,
-  GITHUB_LATEST_RELEASE_URL,
-  GITHUB_RELEASES_PAGE_URL,
-  checkLatestGitHubRelease,
-  ReleaseUpdateDownloader,
-  parseSha256SidecarText,
-  resolveWindowsUpdateCacheDir,
-  sendIpcRequestToEndpoint,
-  request,
-  resolveUnsavedLiveSubscriptionTier,
-  refreshStandbyAccountViaRemoteSsh,
-  buildDashboardAggregate,
-  detectActivePbConversationWrite,
-};
 export type {
+  DashboardAggregate,
+  DashboardAggregateDeps,
   LiveIdeModelSnapshotEntry,
   LiveIdeModelsSnapshot,
   ReleaseUpdateCheckResult,
   ReleaseUpdateDownloadStatus,
-  DashboardAggregateDeps,
-  DashboardAggregate,
+};
+export {
+  buildDashboardAggregate,
+  canonicalPayload,
+  checkLatestGitHubRelease,
+  detectActivePbConversationWrite,
+  GITHUB_LATEST_RELEASE_URL,
+  GITHUB_RELEASES_PAGE_URL,
+  isAutoQuotaRefreshMinutes,
+  mergeLiveQuotaWithSaved,
+  normalizeSubscriptionTier,
+  parseSha256SidecarText,
+  projectQuotaContract,
+  ReleaseUpdateDownloader,
+  readInstalledAppBundleVersion,
+  readValidLiveIdeModelsSnapshot,
+  refreshStandbyAccountViaRemoteSsh,
+  request,
+  resolveUnsavedLiveSubscriptionTier,
+  resolveWindowsUpdateCacheDir,
+  sanitizeLiveIdeModelsSnapshot,
+  sendIpcRequestToEndpoint,
 };
 
 export function isManualOnlyQuotaRefreshConfiguredFor(
-  accountsManager: Pick<AccountsManager, 'getConfiguredQuotaRefreshMinutes'>
+  accountsManager: Pick<AccountsManager, 'getConfiguredQuotaRefreshMinutes'>,
 ): boolean {
   return !isAutoQuotaRefreshMinutes(accountsManager.getConfiguredQuotaRefreshMinutes());
 }
@@ -107,7 +103,17 @@ async function run() {
   const loaded = await loadBootstrapCliConfig(process.argv.slice(2), projectRoot);
   if (loaded.action === 'exit') return;
   const config = loaded.config;
-  const { stateDir, channelStateDir, geminiDir, homeDir, appSupportDir, channel, target, explicitInstallState, fixture } = config;
+  const {
+    stateDir,
+    channelStateDir,
+    geminiDir,
+    homeDir,
+    appSupportDir,
+    channel,
+    target,
+    explicitInstallState,
+    fixture,
+  } = config;
 
   const backendLease: ProcessLease = await acquireProcessLease(join(stateDir, 'backend.lock'), 0);
   const earlySignalExit = () => {
@@ -132,7 +138,9 @@ async function run() {
     if (shutdownPromise) return shutdownPromise;
     stopping = true;
     schedulersHandle?.disposeAll();
-    try { serverHandle?.close(); } catch {}
+    try {
+      serverHandle?.close();
+    } catch {}
     shutdownPromise = (async () => {
       try {
         await cancelReleaseUpdateDownloadIfLoaded().catch(() => {});
@@ -161,7 +169,7 @@ async function run() {
   try {
     const maybeScheduleAutoPricingSync = (
       reason: 'startup' | 'timer' | 'unpriced' | 'enabled' | 'proxy_updated',
-      unpricedKeys?: string[]
+      unpricedKeys?: string[],
     ) => schedulersHandle?.pricingSyncScheduler.schedule(reason, unpricedKeys);
 
     const services = createCoreDataServices({
@@ -182,6 +190,8 @@ async function run() {
       effectiveInitialSystemLocales: config.effectiveInitialSystemLocales,
       configuredAppLanguage: config.configuredAppLanguage,
       configuredHudEnabled: config.configuredHudEnabled,
+      configuredHudLayoutMode: config.configuredHudLayoutMode,
+      configuredMarkdownPolishEnabled: config.configuredMarkdownPolishEnabled,
     });
 
     const runtime = await createControllerAndRemoteRuntime({
@@ -189,7 +199,7 @@ async function run() {
       services,
       preferences,
       isStopping: () => stopping,
-      onControllerCreated: ctrl => {
+      onControllerCreated: (ctrl) => {
         controllerHandle = ctrl;
       },
     });
@@ -228,34 +238,39 @@ async function run() {
       remoteSyncCoordinator: runtime.remoteSyncCoordinator,
       ipcMetrics,
       getAccountSyncedAt: () => services.getAccountSyncedAt(),
-      setCachedLocalAccountSnapshot: snapshot => { runtime.remoteEnv.setCachedLocalAccountSnapshot(snapshot); },
-      setCachedLocalUsageSyncedAtSec: sec => { runtime.remoteEnv.setCachedLocalUsageSyncedAtSec(sec); },
+      setCachedLocalAccountSnapshot: (snapshot) => {
+        runtime.remoteEnv.setCachedLocalAccountSnapshot(snapshot);
+      },
+      setCachedLocalUsageSyncedAtSec: (sec) => {
+        runtime.remoteEnv.setCachedLocalUsageSyncedAtSec(sec);
+      },
       resolveInstalledChannels: () => explicitInstallState ?? detectInstalledChannels(channel),
-      probeLiveCached: opts => services.probeLiveCached(opts),
+      probeLiveCached: (opts) => services.probeLiveCached(opts),
       hasLocalOAuthClientConfigured: () => services.hasLocalOAuthClientConfigured(),
       resolveActiveIdentityForIpc: () => services.resolveActiveIdentityForIpc(),
       isIdentityActiveAccount: (identity, acc) => services.isIdentityActiveAccount(identity, acc),
       projectAccountForIpcNormalized: (acc, opts) => services.projectAccountForIpcNormalized(acc, opts),
-      toRemoteQuotaCandidates: sessions => toRemoteQuotaCandidates(sessions),
+      toRemoteQuotaCandidates: (sessions) => toRemoteQuotaCandidates(sessions),
       scheduleExpiredQuotaCorrection: (targetId, quota, nowMs) =>
         schedulersHandle?.quotaRefreshScheduler.scheduleExpiredQuotaCorrection(targetId, quota, nowMs),
-      refreshRemoteSessionsSnapshot: opts => runtime.remoteEnv.refreshRemoteSessionsSnapshot(opts),
-      buildRemoteSessionsPayload: opts => runtime.remoteEnv.buildRemoteSessionsPayload(opts),
-      buildUnifiedEnvironmentSnapshot: opts => runtime.buildUnifiedEnvironmentSnapshot(opts),
-      onStatus: status => runtime.onStatus(status),
-      syncAutoQuotaRefreshTimers: opts => schedulersHandle?.quotaRefreshScheduler.syncTimers(opts),
+      refreshRemoteSessionsSnapshot: (opts) => runtime.remoteEnv.refreshRemoteSessionsSnapshot(opts),
+      buildRemoteSessionsPayload: (opts) => runtime.remoteEnv.buildRemoteSessionsPayload(opts),
+      buildUnifiedEnvironmentSnapshot: (opts) => runtime.buildUnifiedEnvironmentSnapshot(opts),
+      onStatus: (status) => runtime.onStatus(status),
+      syncAutoQuotaRefreshTimers: (opts) => schedulersHandle?.quotaRefreshScheduler.syncTimers(opts),
       syncActiveOfficialModelsToUsageManager: () => services.syncActiveOfficialModelsToUsageManager(),
-      syncActiveAccountToUsageManager: forceSync => services.syncActiveAccountToUsageManager(forceSync),
+      syncActiveAccountToUsageManager: (forceSync) => services.syncActiveAccountToUsageManager(forceSync),
       syncRemoteTargetStateAndMaybeTriggerSync: () => runtime.remoteEnv.syncRemoteTargetStateAndMaybeTriggerSync(),
-      runBoundedRemoteSyncForDemand: (maxWaitMs, signal) => runtime.remoteEnv.runBoundedRemoteSyncForDemand(maxWaitMs, signal),
+      runBoundedRemoteSyncForDemand: (maxWaitMs, signal) =>
+        runtime.remoteEnv.runBoundedRemoteSyncForDemand(maxWaitMs, signal),
       buildPricingCatalogPayload: () => services.buildPricingCatalogPayload(),
-      startQuotaRefreshTask: opts => startQuotaRefreshTask(opts),
+      startQuotaRefreshTask: (opts) => startQuotaRefreshTask(opts),
       recommendationPreview: (cfg, cached) => services.recommendationPreview(cfg, cached),
-      saveRuntimePreferences: patch => preferences.saveRuntimePreferences(patch),
+      saveRuntimePreferences: (patch) => preferences.saveRuntimePreferences(patch),
       applyLocalePreference: (requested, resolved) => applyLocalePreference(requested, resolved),
       maybeScheduleAutoPricingSync: (reason, unpricedKeys) => maybeScheduleAutoPricingSync(reason, unpricedKeys),
       awaitWriteChain: () => runtime.awaitWriteChain(),
-      runShutdownCleanup: opts => runShutdownCleanup(opts),
+      runShutdownCleanup: (opts) => runShutdownCleanup(opts),
     };
 
     const ipcServer = createIpcServer({
@@ -307,7 +322,7 @@ async function run() {
         let chainTimer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           ipcServer.awaitCommandChain().catch(() => {}),
-          new Promise<void>(resolveTimeout => {
+          new Promise<void>((resolveTimeout) => {
             chainTimer = setTimeout(resolveTimeout, SHUTDOWN_COMMAND_CHAIN_TIMEOUT_MS);
             chainTimer.unref?.();
           }),
@@ -328,25 +343,24 @@ async function run() {
       process.stdin.once('close', () => void stop());
     }
     // A single bad payload must not take the whole localisation helper down; log it and keep serving.
-    process.on('uncaughtException', error => {
+    process.on('uncaughtException', (error) => {
       console.error(`[GravityBox] ${sanitizeError(error?.stack ?? error?.message ?? bt('main.uncaught_exception'))}`);
       if (stopping) {
         backendLease.releaseSync();
         process.exit(1);
       }
     });
-    process.on('unhandledRejection', reason => {
-      console.error(`[GravityBox] ${reason instanceof Error ? sanitizeError(reason.message) : bt('main.unhandled_rejection')}`);
+    process.on('unhandledRejection', (reason) => {
+      console.error(
+        `[GravityBox] ${reason instanceof Error ? sanitizeError(reason.message) : bt('main.unhandled_rejection')}`,
+      );
     });
 
     await runtime.hydrateStartupSnapshots();
     services.drainSwitchRecoveryIfPresent();
     runtime.onStatus(runtime.controller.snapshot());
     const hasStartupUsageSource = async (): Promise<boolean> => {
-      if (
-        existsSync(join(stateDir, 'usage-ledger-v2.sqlite')) ||
-        existsSync(join(stateDir, 'usage-ledger.json'))
-      ) {
+      if (existsSync(join(stateDir, 'usage-ledger-v2.sqlite')) || existsSync(join(stateDir, 'usage-ledger.json'))) {
         return true;
       }
       try {
@@ -358,8 +372,8 @@ async function run() {
       }
     };
     void hasStartupUsageSource()
-      .then(hasData => (hasData ? services.usageManager.getUsageSummary(false) : null))
-      .then(summary => {
+      .then((hasData) => (hasData ? services.usageManager.getUsageSummary(false) : null))
+      .then((summary) => {
         if (!summary) return;
         if (summary.available_environments) {
           runtime.remoteEnv.setCachedAvailableEnvironments(summary.available_environments);
@@ -399,7 +413,7 @@ function isDirectEntry(): boolean {
 }
 
 if (process.env.GRAVITYBOX_IMPORT_ONLY !== '1' && isDirectEntry()) {
-  run().catch(error => {
+  run().catch((error) => {
     console.error(`[GravityBox] ${sanitizeError((error as Error)?.message ?? bt('main.startup_failed'))}`);
     process.exitCode = 1;
   });

@@ -1,7 +1,7 @@
+import type { QuotaData, QuotaOverview } from '../accounts.js';
 import type { CDP } from '../cdp.js';
 import type { WindowSourceKind } from '../ssh-context.js';
-import type { SshRemoteRpcClient, RemoteRpcClientLike } from '../ssh-remote-rpc.js';
-import type { QuotaData, QuotaOverview } from '../accounts.js';
+import type { RemoteRpcClientLike, SshRemoteRpcClient } from '../ssh-remote-rpc.js';
 
 export type RemoteQuotaOverview = QuotaOverview | Record<string, unknown> | null;
 
@@ -56,15 +56,20 @@ export interface ConnectedRemoteRpcTarget {
 }
 
 export type ConnectionState =
-  | 'starting'
-  | 'waiting_app'
-  | 'debug_port_missing'
-  | 'waiting_window'
-  | 'connected'
-  | 'error'
-  | 'stopped';
+  'starting' | 'waiting_app' | 'debug_port_missing' | 'waiting_window' | 'connected' | 'error' | 'stopped';
 
 export type HudState = 'active' | 'idle' | 'disabled';
+
+export type HudLayoutMode = 'embedded' | 'docked' | 'capsule';
+
+export function normalizeHudLayoutModeValue(value: unknown, fallback: HudLayoutMode = 'capsule'): HudLayoutMode {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.trim().toLowerCase();
+  if (cleaned === 'embedded' || cleaned === 'docked' || cleaned === 'capsule') {
+    return cleaned;
+  }
+  return fallback;
+}
 
 export type AssistantStatus = {
   schema: 1;
@@ -84,6 +89,8 @@ export type AssistantStatus = {
   updatedAt: string;
   pid: number;
   hudEnabled?: boolean;
+  hudLayoutMode?: HudLayoutMode;
+  markdownPolishEnabled?: boolean;
   bundleSha256?: string;
   locale?: string;
   configuredLanguage?: string;
@@ -118,4 +125,7 @@ export class StaleExecutionContextError extends Error {
   }
 }
 
-export type TranslateFn = (key: string, params?: Record<string, string | number | boolean | null | undefined>) => string;
+export type TranslateFn = (
+  key: string,
+  params?: Record<string, string | number | boolean | null | undefined>,
+) => string;

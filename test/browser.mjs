@@ -10,6 +10,7 @@ import {
 import { runCoreLifecycleChecks, runExitCheck } from './browser/core-lifecycle.mjs';
 import { runHudLayoutChecks } from './browser/hud-layout.mjs';
 import { runHudIsolationChecks } from './browser/hud-isolation.mjs';
+import { runMdPolishAndHudModesChecks } from './browser/md-polish-and-hud-modes.mjs';
 import { runHudThemesChecks } from './browser/hud-themes.mjs';
 
 const releaseVersion = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -40,6 +41,7 @@ const SUITES = [
     run: async (ctx) => {
       await runHudLayoutChecks(ctx);
       await runHudIsolationChecks(ctx);
+      await runMdPolishAndHudModesChecks(ctx);
     },
   },
   {

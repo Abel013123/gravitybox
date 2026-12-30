@@ -213,6 +213,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
     var accountSwitchInFlight = false
     var menuTracking = false
     var cachedUsageReportsByPeriod: [String: [String: Any]] = [:]
+    var cachedActivityHeatmapByScope: [String: [String: Any]] = [:]
     var usageLastFetchTimeByPeriod: [String: Date] = [:]
     var usageLastSuccessAtByPeriod: [String: Date] = [:]
     var usageNextRetryAtByPeriod: [String: Date] = [:]
@@ -248,6 +249,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTabl
     var rollbackHudConfigValue: Bool?
     var rollbackHudStatusValue: Bool?
     var hudCommandGeneration = 0
+    var pendingHudLayoutTarget: String?
+    var hudLayoutCommandGeneration = 0
+    var pendingMarkdownPolishTarget: Bool?
+    var markdownPolishCommandGeneration = 0
     var pendingLocalizedRebuildAfterMaintenance = false
     var nextRecoveryAt = Date.distantPast
     #if NATIVE_UI_TEST

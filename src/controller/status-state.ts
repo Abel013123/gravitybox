@@ -1,16 +1,6 @@
-import type {
-  AssistantStatus,
-  ConnectionState,
-  HudState,
-  PageSession,
-  TranslateFn,
-} from './types.js';
+import type { AssistantStatus, ConnectionState, HudLayoutMode, HudState, PageSession, TranslateFn } from './types.js';
 
-export function deriveOrthogonalStatusStates(input: {
-  mode: string;
-  windows: number;
-  hudEnabled: boolean;
-}): {
+export function deriveOrthogonalStatusStates(input: { mode: string; windows: number; hudEnabled: boolean }): {
   connectionState: ConnectionState;
   hudState: HudState;
 } {
@@ -24,17 +14,15 @@ export function deriveOrthogonalStatusStates(input: {
   else if (mode === 'starting') connectionState = 'starting';
   else connectionState = 'waiting_app';
 
-  const hudState: HudState = !hudEnabled
-    ? 'disabled'
-    : connectionState === 'connected'
-      ? 'active'
-      : 'idle';
+  const hudState: HudState = !hudEnabled ? 'disabled' : connectionState === 'connected' ? 'active' : 'idle';
 
   return { connectionState, hudState };
 }
 
 export function createInitialAssistantStatus(params: {
   hudEnabled: boolean;
+  hudLayoutMode: HudLayoutMode;
+  markdownPolishEnabled: boolean;
   locale: string;
   configuredLanguage: string;
   startingMessage: string;
@@ -61,6 +49,8 @@ export function createInitialAssistantStatus(params: {
     updatedAt: '',
     pid: process.pid,
     hudEnabled: params.hudEnabled,
+    hudLayoutMode: params.hudLayoutMode,
+    markdownPolishEnabled: params.markdownPolishEnabled,
     locale: params.locale,
     configuredLanguage: params.configuredLanguage,
   };
@@ -73,6 +63,8 @@ export function refreshStatusForPublish(params: {
   effectiveLocale: string;
   configuredLanguage: string;
   hudEnabled: boolean;
+  hudLayoutMode: HudLayoutMode;
+  markdownPolishEnabled: boolean;
   pages: PageSession[];
   sshSummary: { count: number; hosts: string[] };
   focusedContextKey: string;
@@ -90,6 +82,8 @@ export function refreshStatusForPublish(params: {
   status.connectionState = orthogonal.connectionState;
   status.hudState = orthogonal.hudState;
   status.hudEnabled = hudEnabled;
+  status.hudLayoutMode = params.hudLayoutMode;
+  status.markdownPolishEnabled = params.markdownPolishEnabled;
   status.locale = params.effectiveLocale;
   status.configuredLanguage = params.configuredLanguage;
   status.windows = windowCount;
@@ -103,11 +97,10 @@ export function refreshStatusForPublish(params: {
   return { ...status };
 }
 
-export function resolveSyncCompletedDisplay(params: {
-  hudEnabled: boolean;
-  pageCount: number;
-  t: TranslateFn;
-}): { mode: string; message: string } {
+export function resolveSyncCompletedDisplay(params: { hudEnabled: boolean; pageCount: number; t: TranslateFn }): {
+  mode: string;
+  message: string;
+} {
   const { hudEnabled, pageCount, t } = params;
   if (pageCount > 0) {
     return {

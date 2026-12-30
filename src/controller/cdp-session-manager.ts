@@ -1,24 +1,24 @@
-import { watch, type FSWatcher } from 'node:fs';
-import { CDP, assertLoopback, isStaleCdpContextError, isValidExecutionContextId } from '../cdp.js';
+import { type FSWatcher, watch } from 'node:fs';
+import { assertLoopback, CDP, isStaleCdpContextError, isValidExecutionContextId } from '../cdp.js';
 import {
   discover,
+  type Endpoint,
   inspectBundle,
   inspectPageService,
   isApplicationRunning,
-  type Endpoint,
   type PageServiceKind,
 } from '../discovery.js';
 import type { RemoteWindowVerification } from '../ssh-context.js';
+import { type CdpRemoteVerifyHost, reverifyRemoteOriginChange } from './cdp-remote-verify.js';
+import { syncBrowserTargets } from './cdp-target-sync.js';
 import { RemoteSessionRegistry } from './remote-session-registry.js';
 import {
-  WORLD,
-  StaleExecutionContextError,
   type AssistantStatus,
   type PageSession,
+  StaleExecutionContextError,
   type TranslateFn,
+  WORLD,
 } from './types.js';
-import { syncBrowserTargets } from './cdp-target-sync.js';
-import { reverifyRemoteOriginChange, type CdpRemoteVerifyHost } from './cdp-remote-verify.js';
 
 export interface CdpSessionManagerDeps {
   appPath: string;
@@ -260,18 +260,22 @@ export class CdpSessionManager {
         if (params?.targetInfo?.type && params.targetInfo.type !== 'page') return;
         this.scheduleSync();
       });
-      browser.on('Target.targetInfoChanged', (params?: { targetInfo?: { targetId?: string; type?: string; url?: string } }) => {
-        const info = params?.targetInfo;
-        if (info?.type && info.type !== 'page') return;
-        if (info?.targetId && typeof info.url === 'string') {
-          const existing = this.pages.get(info.targetId);
-          // 仅标题变化（如流式标题刷新）但 URL 未变时跳过重型 /json/list + Target.getTargets 同步
-          if (existing && existing.url === info.url) return;
-        }
-        this.scheduleSync();
-      });
+      browser.on(
+        'Target.targetInfoChanged',
+        (params?: { targetInfo?: { targetId?: string; type?: string; url?: string } }) => {
+          const info = params?.targetInfo;
+          if (info?.type && info.type !== 'page') return;
+          if (info?.targetId && typeof info.url === 'string') {
+            const existing = this.pages.get(info.targetId);
+            // 仅标题变化（如流式标题刷新）但 URL 未变时跳过重型 /json/list + Target.getTargets 同步
+            if (existing && existing.url === info.url) return;
+          }
+          this.scheduleSync();
+        },
+      );
       browser.on('Target.targetDestroyed', (params?: { targetId?: string }) => {
-        if (params?.targetId && !this.pages.has(params.targetId) && !this.pendingRemoteTargets.has(params.targetId)) return;
+        if (params?.targetId && !this.pages.has(params.targetId) && !this.pendingRemoteTargets.has(params.targetId))
+          return;
         this.scheduleSync();
       });
       browser.on('disconnected', () => {
@@ -324,7 +328,7 @@ export class CdpSessionManager {
     clearTimeout(this.targetTimer);
     this.targetTimer = setTimeout(
       () => void this.sync().catch(() => this.deps.publish('error', this.deps.t('status.probe_failed'))),
-      delayMs
+      delayMs,
     );
     this.targetTimer.unref?.();
   }
@@ -348,11 +352,11 @@ export class CdpSessionManager {
       isObserveOnly: () => this.deps.isObserveOnly(),
       activeAppPath: () => this.activeAppPath(),
       inspectPageState: (url, appPath) => this.inspectPageState(url, appPath),
-      onTargetContextCleared: targetId => this.deps.onTargetContextCleared(targetId),
+      onTargetContextCleared: (targetId) => this.deps.onTargetContextCleared(targetId),
       onTargetOriginChanged: (targetId, origin) => this.deps.onTargetOriginChanged(targetId, origin),
-      detach: session => this.detach(session),
-      scheduleSync: delayMs => this.scheduleSync(delayMs),
-      applyDocumentRegistration: session => this.applyDocumentRegistration(session),
+      detach: (session) => this.detach(session),
+      scheduleSync: (delayMs) => this.scheduleSync(delayMs),
+      applyDocumentRegistration: (session) => this.applyDocumentRegistration(session),
     };
   }
 
@@ -362,7 +366,7 @@ export class CdpSessionManager {
 
   public async waitForSyncIdle(): Promise<void> {
     await this.connecting?.catch(() => {});
-    if (this.syncing) await new Promise<void>(resolve => this.syncWaiters.push(resolve));
+    if (this.syncing) await new Promise<void>((resolve) => this.syncWaiters.push(resolve));
   }
 
   public async sync(): Promise<void> {
@@ -396,18 +400,18 @@ export class CdpSessionManager {
         activeAppPath: () => this.activeAppPath(),
         inspectPageState: (url, appPath) => this.inspectPageState(url, appPath),
         getStatus: () => this.deps.getStatus(),
-        onTargetAttached: session => this.deps.onTargetAttached(session),
-        onTargetDetached: targetId => this.deps.onTargetDetached(targetId),
-        onTargetContextCleared: targetId => this.deps.onTargetContextCleared(targetId),
+        onTargetAttached: (session) => this.deps.onTargetAttached(session),
+        onTargetDetached: (targetId) => this.deps.onTargetDetached(targetId),
+        onTargetContextCleared: (targetId) => this.deps.onTargetContextCleared(targetId),
         onTargetOriginChanged: (targetId, origin) => this.deps.onTargetOriginChanged(targetId, origin),
         onHudBridgeBinding: (targetId, payload) => this.deps.onHudBridgeBinding(targetId, payload),
         onQueueBootstrap: (session, reportUnhandledError) => this.deps.onQueueBootstrap(session, reportUnhandledError),
         onSyncCompleted: () => this.deps.onSyncCompleted(),
-        detach: session => this.detach(session),
-        scheduleSync: delayMs => this.scheduleSync(delayMs),
-        scheduleFocusPublish: forceImmediate => this.scheduleFocusPublish(forceImmediate),
-        applyDocumentRegistration: session => this.applyDocumentRegistration(session),
-        refreshRegistration: session => this.refreshRegistration(session),
+        detach: (session) => this.detach(session),
+        scheduleSync: (delayMs) => this.scheduleSync(delayMs),
+        scheduleFocusPublish: (forceImmediate) => this.scheduleFocusPublish(forceImmediate),
+        applyDocumentRegistration: (session) => this.applyDocumentRegistration(session),
+        refreshRegistration: (session) => this.refreshRegistration(session),
         t: this.deps.t,
       });
     } finally {
@@ -434,7 +438,7 @@ export class CdpSessionManager {
     session: PageSession,
     contextId: number,
     generation: number,
-    expression: string
+    expression: string,
   ): Promise<unknown> {
     if (
       this.stopped ||
@@ -467,7 +471,7 @@ export class CdpSessionManager {
 
   public async ensureIsolatedContext(
     session: PageSession,
-    frameId: string
+    frameId: string,
   ): Promise<{ contextId: number; navGeneration: number } | undefined> {
     const navGeneration = session.navigationGeneration ?? 0;
     let context: { executionContextId?: number };
@@ -521,7 +525,7 @@ export class CdpSessionManager {
           globalThis.__GRAVITYBOX_OBS_FOCUS__ = false;
           globalThis.__GRAVITYBOX_OBS_FOCUS_DISPOSE__ = undefined;
         };
-      })()`
+      })()`,
     ).catch(() => {});
   }
 
@@ -565,14 +569,17 @@ export class CdpSessionManager {
       let ctxId = session.contextId;
       if (!isValidExecutionContextId(ctxId)) {
         const tree = await session.cdp.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree');
-        const world = await session.cdp.send<{ executionContextId?: number }>('Page.createIsolatedWorld', { frameId: tree.frameTree.frame.id, worldName: WORLD });
+        const world = await session.cdp.send<{ executionContextId?: number }>('Page.createIsolatedWorld', {
+          frameId: tree.frameTree.frame.id,
+          worldName: WORLD,
+        });
         ctxId = world?.executionContextId;
       }
       if (!isValidExecutionContextId(ctxId)) throw new Error(this.deps.t('cdp.connection_closed'));
       await this.invokeIsolatedEvaluate(
         session.cdp,
-        '(() => { globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.(); globalThis.__GRAVITYBOX_OBS_FOCUS_DISPOSE__?.(); })()',
-        ctxId
+        '(() => { globalThis.__GRAVITYBOX_HUD_V1__?.dispose?.(); globalThis.__GRAVITYBOX_OBS_FOCUS_DISPOSE__?.(); globalThis.__GRAVITYBOX_MD_POLISH__?.remove?.(); document.getElementById("gb-md-polish")?.remove(); })()',
+        ctxId,
       );
     } catch {
       restorationFailed = true;
@@ -590,7 +597,7 @@ export class CdpSessionManager {
       session.detaching = true;
       this.remoteRegistry.markRemoteSessionDisconnected(session);
     }
-    await Promise.allSettled(staleSessions.map(session => this.detach(session)));
+    await Promise.allSettled(staleSessions.map((session) => this.detach(session)));
   }
 
   public async quiescePages(): Promise<void> {

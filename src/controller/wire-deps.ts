@@ -1,12 +1,12 @@
 import type { CDP } from '../cdp.js';
+import { isValidExecutionContextId } from '../cdp.js';
 import type { Endpoint, PageServiceKind } from '../discovery.js';
 import type { RemoteWindowVerification } from '../ssh-context.js';
-import type { AssistantStatus, PageSession, TranslateFn } from './types.js';
-import { PreflightProbe } from './preflight-probe.js';
-import { HudCoordinator } from './hud-coordinator.js';
-import { isValidExecutionContextId } from '../cdp.js';
 import { CdpSessionManager } from './cdp-session-manager.js';
+import { HudCoordinator } from './hud-coordinator.js';
+import { PreflightProbe } from './preflight-probe.js';
 import { RemoteBundleVerifier } from './remote-bundle-verify.js';
+import type { AssistantStatus, HudLayoutMode, PageSession, TranslateFn } from './types.js';
 
 export interface ControllerOptions {
   appPath: string;
@@ -16,6 +16,8 @@ export interface ControllerOptions {
   geminiDir?: string;
   inspectPort?: number; // Deprecated: never opens a main-process inspector.
   hudEnabled?: boolean;
+  hudLayoutMode?: HudLayoutMode;
+  markdownPolishEnabled?: boolean;
   privacyMaskAccounts?: boolean;
   locale?: string;
   configuredLanguage?: string;
@@ -44,6 +46,8 @@ export interface ControllerWireHost {
   getLocale: () => string;
   getEffectiveHudLocale: () => string;
   isHudEnabled: () => boolean;
+  getHudLayoutMode: () => HudLayoutMode;
+  isMarkdownPolishEnabled: () => boolean;
   isObserveOnly: () => boolean;
   isDormant: () => boolean;
   boot: (url: string, session?: PageSession) => string;
@@ -93,7 +97,7 @@ export function wireControllerCoordinators(host: ControllerWireHost): {
       return list;
     },
     getCachedLocalBundleSha: () => host.getStatus().bundleSha256,
-    setCachedLocalBundleSha: sha => {
+    setCachedLocalBundleSha: (sha) => {
       host.getStatus().bundleSha256 = sha;
     },
     knownBundleHashes: options.knownBundleHashes,
@@ -121,13 +125,13 @@ export function wireControllerCoordinators(host: ControllerWireHost): {
     onEndpointConnected: async () => {
       remoteBundleVerifier.clear();
     },
-    onTargetAttached: async session => {
+    onTargetAttached: async (session) => {
       if (host.isHudEnabled()) {
         await hud.attachBridge(session);
       }
     },
-    onTargetDetached: targetId => hud.detachTarget(targetId),
-    onTargetContextCleared: targetId => hud.detachTargetPanes(targetId),
+    onTargetDetached: (targetId) => hud.detachTarget(targetId),
+    onTargetContextCleared: (targetId) => hud.detachTargetPanes(targetId),
     onTargetOriginChanged: (targetId, origin) => hud.updateTargetOrigin(targetId, origin),
     onHudBridgeBinding: (targetId, payload) => hud.handleRawBindingPayload(targetId, payload),
     onQueueBootstrap: (session, reportUnhandledError) => host.queueBootstrap(session, reportUnhandledError),
@@ -143,6 +147,8 @@ export function wireControllerCoordinators(host: ControllerWireHost): {
     getEndpoint: () => sessions.endpoint,
     getFixture: () => options.fixture,
     getEffectiveHudLocale: () => host.getEffectiveHudLocale(),
+    getHudLayoutMode: () => host.getHudLayoutMode(),
+    isMarkdownPolishEnabled: () => host.isMarkdownPolishEnabled(),
     isHudEnabled: () => host.isHudEnabled(),
     isStopped: () => sessions.stopped,
     activeAppPath: () => sessions.activeAppPath(),
@@ -150,7 +156,7 @@ export function wireControllerCoordinators(host: ControllerWireHost): {
     ensureIsolatedContext: (session, frameId) => sessions.ensureIsolatedContext(session, frameId),
     evaluateInIsolatedWorld: (session, contextId, navGeneration, expression) =>
       sessions.evaluateInIsolatedWorld(session, contextId, navGeneration, expression),
-    scheduleSync: delayMs => sessions.scheduleSync(delayMs),
+    scheduleSync: (delayMs) => sessions.scheduleSync(delayMs),
     t: (key, params) => host.t(key, params),
   });
 

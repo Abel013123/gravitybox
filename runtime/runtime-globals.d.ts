@@ -9,9 +9,19 @@ declare module '../dist/metric-format.js' {
   export function formatTurnDurationCompact(seconds: number, locale?: string): string;
 }
 
+declare module '../dist/md-polish.js' {
+  export const MARKDOWN_POLISH_STYLE_ID: string;
+  export const MARKDOWN_POLISH_VERSION: string;
+  export const MARKDOWN_POLISH_CSS: string;
+  export function applyMarkdownPolish(enabled: boolean, doc?: Document | null): boolean;
+  export function removeMarkdownPolish(doc?: Document | null): boolean;
+  export function isMarkdownPolishActive(doc?: Document | null): boolean;
+  export function registerMarkdownPolishApi(scope?: Record<string, unknown>): unknown;
+}
 declare global {
   // CDP Isolated World 注入上下文与跨模块桥接句柄
   var __GRAVITYBOX_HUD_BOOT__: any;
+  var __GRAVITYBOX_MD_POLISH__: any;
   var __GRAVITYBOX_HUD_V1__: any;
   var __GRAVITYBOX_ATTACH_HUD__: any;
   var __GRAVITYBOX_OBS_FOCUS_DISPOSE__: any;

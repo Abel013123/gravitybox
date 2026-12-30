@@ -2,12 +2,12 @@ import { chmod, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  type ApplicationChannel,
+  type ApplicationTarget,
   applicationChannel,
   applicationTarget,
   detectInstalledChannels,
   savedApplicationChannel,
-  type ApplicationChannel,
-  type ApplicationTarget,
 } from '../application-target.js';
 import { discover } from '../discovery.js';
 import { atomicJson } from '../files.js';
@@ -46,6 +46,8 @@ export interface BootstrapCliConfig {
   effectiveInitialSystemLocales: string[] | undefined;
   configuredChannel: unknown;
   configuredHudEnabled: unknown;
+  configuredHudLayoutMode: unknown;
+  configuredMarkdownPolishEnabled: unknown;
   configuredAppLanguage: unknown;
   configuredAutoPricingSync: unknown;
   configuredPrivacyMaskAccounts: unknown;
@@ -67,7 +69,7 @@ async function tryLoadEnvFile(envPath: string): Promise<void> {
 
 export async function loadBootstrapCliConfig(
   args: string[],
-  projectRoot: string
+  projectRoot: string,
 ): Promise<{ action: 'exit' } | { action: 'run'; config: BootstrapCliConfig }> {
   if (process.cwd() !== '/' && pathsEqual(resolve(process.cwd()), projectRoot)) {
     await tryLoadEnvFile(join(projectRoot, '.env'));
@@ -93,6 +95,8 @@ export async function loadBootstrapCliConfig(
 
   let configuredChannel: unknown;
   let configuredHudEnabled: unknown;
+  let configuredHudLayoutMode: unknown;
+  let configuredMarkdownPolishEnabled: unknown;
   let configuredAppLanguage: unknown;
   let configuredAutoPricingSync: unknown;
   let configuredPrivacyMaskAccounts: unknown;
@@ -100,6 +104,8 @@ export async function loadBootstrapCliConfig(
     const parsedCfg = JSON.parse(await readFile(join(stateDir, 'config.json'), 'utf8')) as Record<string, unknown>;
     configuredChannel = parsedCfg.applicationChannel;
     configuredHudEnabled = parsedCfg.hudEnabled;
+    configuredHudLayoutMode = parsedCfg.hudLayoutMode;
+    configuredMarkdownPolishEnabled = parsedCfg.markdownPolishEnabled;
     configuredAppLanguage = parsedCfg.appLanguage;
     configuredAutoPricingSync = parsedCfg.autoPricingSyncEnabled;
     configuredPrivacyMaskAccounts = parsedCfg.privacyMaskAccounts;
@@ -114,7 +120,10 @@ export async function loadBootstrapCliConfig(
   const explicitLocaleArg = option('--locale');
   const explicitSystemLocalesArg = option('--system-locales');
   const initialSystemLocales = explicitSystemLocalesArg
-    ? explicitSystemLocalesArg.split(',').map((s) => s.trim()).filter(Boolean)
+    ? explicitSystemLocalesArg
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
     : undefined;
   const effectiveInitialSystemLocales = initialSystemLocales?.length ? initialSystemLocales : undefined;
 
@@ -129,9 +138,10 @@ export async function loadBootstrapCliConfig(
   const explicitInstallState: InstalledChannelsState | null = hasExplicitAppAndProfile
     ? { channels: [requestedChannel], bothInstalled: false, effectiveChannel: requestedChannel }
     : null;
-  const channel: ApplicationChannel = (explicitChannelArg || explicitAppArg || explicitProfileArg)
-    ? requestedChannel
-    : detectInstalledChannels(requestedChannel).effectiveChannel;
+  const channel: ApplicationChannel =
+    explicitChannelArg || explicitAppArg || explicitProfileArg
+      ? requestedChannel
+      : detectInstalledChannels(requestedChannel).effectiveChannel;
 
   let appPath: string;
   let profile: string;
@@ -152,13 +162,16 @@ export async function loadBootstrapCliConfig(
       JSON.stringify(
         endpoint
           ? { found: true, pid: endpoint.pid, appVersion: endpoint.appVersion, loopback: true }
-          : { found: false }
-      )
+          : { found: false },
+      ),
     );
     return { action: 'exit' };
   }
 
-  const geminiDir = option('--gemini-dir', process.env.GRAVITYBOX_GEMINI_DIR || process.env.GEMINI_DIR || join(homedir(), '.gemini'))!;
+  const geminiDir = option(
+    '--gemini-dir',
+    process.env.GRAVITYBOX_GEMINI_DIR || process.env.GEMINI_DIR || join(homedir(), '.gemini'),
+  )!;
   const homeDir = option('--home-dir', process.env.GRAVITYBOX_HOME_DIR || homedir())!;
   const appSupportDir = option('--app-support-dir', process.env.GRAVITYBOX_APP_SUPPORT_DIR || defaultAppSupportDir())!;
 
@@ -190,6 +203,8 @@ export async function loadBootstrapCliConfig(
       effectiveInitialSystemLocales,
       configuredChannel,
       configuredHudEnabled,
+      configuredHudLayoutMode,
+      configuredMarkdownPolishEnabled,
       configuredAppLanguage,
       configuredAutoPricingSync,
       configuredPrivacyMaskAccounts,
@@ -203,15 +218,20 @@ export async function loadBootstrapCliConfig(
 export async function migrateLegacyInsidersConfig(stateDir: string, configuredChannel: unknown): Promise<void> {
   if (configuredChannel !== 'insiders') return;
   const configPath = join(stateDir, 'config.json');
-  await withProcessLease(join(stateDir, 'config.json.lock'), async () => {
-    const original = await readFile(configPath, 'utf8');
-    const document = JSON.parse(original) as Record<string, unknown>;
-    if (document.applicationChannel === 'insiders') {
-      await writeFile(join(stateDir, 'config-before-stable-only.json'), original, { mode: 0o600, flag: 'wx' })
-        .catch(error => {
-          if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
-        });
-      await atomicJson(configPath, { ...document, applicationChannel: 'stable' });
-    }
-  }, { timeoutMs: 5000 });
+  await withProcessLease(
+    join(stateDir, 'config.json.lock'),
+    async () => {
+      const original = await readFile(configPath, 'utf8');
+      const document = JSON.parse(original) as Record<string, unknown>;
+      if (document.applicationChannel === 'insiders') {
+        await writeFile(join(stateDir, 'config-before-stable-only.json'), original, { mode: 0o600, flag: 'wx' }).catch(
+          (error) => {
+            if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+          },
+        );
+        await atomicJson(configPath, { ...document, applicationChannel: 'stable' });
+      }
+    },
+    { timeoutMs: 5000 },
+  );
 }

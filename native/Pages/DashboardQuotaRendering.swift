@@ -227,6 +227,9 @@ extension DashboardPage {
                 }
                 if let usageDict = result["usage"] as? [String: Any] {
                     self.app.syncUsageEnvironmentsFromReport(usageDict)
+                    if let heatmap = (usageDict["activity_heatmap"] as? [String: Any]) ?? (usageDict["activityHeatmap"] as? [String: Any]) {
+                        self.app.storeActivityHeatmap(heatmap, environmentId: requestedEnvId, accountId: "all")
+                    }
                 }
                 if requestedEnvId == "all" {
                     self.app.cachedDashboardBootstrapSummary = result

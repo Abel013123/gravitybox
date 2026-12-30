@@ -78,6 +78,7 @@ final class UsagePage: NSObject, NSPopoverDelegate {
     let trendChart = UsageTrendChartView()
     let donutChart = ModelDonutChartView()
     let donutLegendStack = NSStackView()
+    let activityHeatmapCard = InsightsActivityHeatmapCardView(style: .regular)
 
     // Model summaries share the same card surface as the rest of the application.
     let effortModeSegment = DesignSegmentedControl(
@@ -137,6 +138,7 @@ final class UsagePage: NSObject, NSPopoverDelegate {
     // E02: 与总览页一致的 15s 节流指纹，避免每次 3s tick 都重拉 usage_summary 并重建图表。
     var metricsKey = ""
     var renderedSnapshotKey = ""
+    var renderedHeatmapKey = ""
     var lastFallbackRefetchKey = ""
     var restoreScroll = true
     var lastFetchTime: Date = .distantPast
@@ -587,6 +589,8 @@ final class UsagePage: NSObject, NSPopoverDelegate {
         costCard.heightAnchor.constraint(equalTo: requestCard.heightAnchor).isActive = true
         costCard.widthAnchor.constraint(equalTo: requestCard.widthAnchor, multiplier: 1.12).isActive = true
         root.addArrangedSubview(middle)
+        root.addArrangedSubview(activityHeatmapCard)
+        fillWidth(activityHeatmapCard, in: root)
         modelsBreakdownStack.orientation = .vertical; modelsBreakdownStack.alignment = .leading; modelsBreakdownStack.spacing = 10
         modelsBreakdownStack.identifier = NSUserInterfaceItemIdentifier("model-usage-list")
         let breakdownHeader = horizontal([text(L10n.t("usage.section.model_breakdown"), size: 13, weight: .semibold), flexibleSpace(), modelsCountLabel, effortModeSegment], spacing: 10)
@@ -687,6 +691,12 @@ final class UsagePage: NSObject, NSPopoverDelegate {
             }
         }
 
+        if let cachedHeatmap = app.cachedActivityHeatmap(environmentId: selectedEnvironmentId, accountId: selectedAccountId) {
+            activityHeatmapCard.apply(heatmap: cachedHeatmap)
+            activityHeatmapCard.refreshLocalization()
+        } else {
+            activityHeatmapCard.setSkeleton(true)
+        }
         fetch()
     }
 }

@@ -1,19 +1,15 @@
 import { join } from 'node:path';
-import {
-  cleanAndLocalizeRefreshError,
-  getGoogleClientId,
-  getGoogleClientSecret,
-} from '../accounts.js';
+import { cleanAndLocalizeRefreshError, getGoogleClientId, getGoogleClientSecret } from '../accounts.js';
 import { detectInstalledChannels } from '../application-target.js';
-import { Controller, type AssistantStatus } from '../controller.js';
+import { type AssistantStatus, Controller } from '../controller.js';
 import { atomicJson } from '../files.js';
 import { EnvironmentRegistry, normalizeSubscriptionTier } from '../ipc-projections.js';
-import type { ApiPricingEntry } from '../pricing-types.js';
 import { registerObservedModelsFromSource } from '../pricing-catalog-runtime.js';
+import type { ApiPricingEntry } from '../pricing-types.js';
 import { RemoteEnvCoordinator } from '../remote-env-coordinator.js';
 import {
-  RemoteUsageSyncCoordinator,
   type RemoteGenerationEvent,
+  RemoteUsageSyncCoordinator,
   type RemoteUsageSyncReceipt,
 } from '../remote-usage-sync.js';
 import { Tasks } from '../tasks.js';
@@ -23,7 +19,7 @@ import type { BootstrapCliConfig } from './cli-config.js';
 import type { CoreDataServices } from './data-services.js';
 import type { RuntimePreferencesHandle } from './runtime-preferences.js';
 
-export { createCoreDataServices, type CoreDataServices } from './data-services.js';
+export { type CoreDataServices, createCoreDataServices } from './data-services.js';
 
 export interface ControllerAndRemoteRuntime {
   environmentRegistry: EnvironmentRegistry;
@@ -32,7 +28,7 @@ export interface ControllerAndRemoteRuntime {
   remoteEnv: RemoteEnvCoordinator;
   tasks: Tasks;
   buildUnifiedEnvironmentSnapshot: (
-    options?: Parameters<RemoteEnvCoordinator['buildUnifiedEnvironmentSnapshot']>[0]
+    options?: Parameters<RemoteEnvCoordinator['buildUnifiedEnvironmentSnapshot']>[0],
   ) => ReturnType<RemoteEnvCoordinator['buildUnifiedEnvironmentSnapshot']>;
   onStatus: (status: AssistantStatus) => void;
   awaitWriteChain: () => Promise<void>;
@@ -59,15 +55,23 @@ export async function createControllerAndRemoteRuntime(deps: {
     fixture,
     configuredPrivacyMaskAccounts,
   } = config;
-  const { accountsManager, usageManager, isAutoQuotaRefreshEnabled, matchCachedAccountId, refreshCachedAccountIds, applyAccountSnapshotToUsageManager, probeLiveCached } = services;
-  const { initialLang, hudEnabled } = preferences;
+  const {
+    accountsManager,
+    usageManager,
+    isAutoQuotaRefreshEnabled,
+    matchCachedAccountId,
+    refreshCachedAccountIds,
+    applyAccountSnapshotToUsageManager,
+    probeLiveCached,
+  } = services;
+  const { initialLang, hudEnabled, hudLayoutMode, markdownPolishEnabled } = preferences;
 
   let statusTasks: Tasks | undefined;
   let remoteEnvCoordinator: RemoteEnvCoordinator | undefined;
   const environmentRegistry = new EnvironmentRegistry();
 
   const buildUnifiedEnvironmentSnapshot = (
-    options?: Parameters<RemoteEnvCoordinator['buildUnifiedEnvironmentSnapshot']>[0]
+    options?: Parameters<RemoteEnvCoordinator['buildUnifiedEnvironmentSnapshot']>[0],
   ) =>
     remoteEnvCoordinator?.buildUnifiedEnvironmentSnapshot(options) ?? {
       environments: [],
@@ -104,7 +108,7 @@ export async function createControllerAndRemoteRuntime(deps: {
       availableChannels: installState.channels,
       pricingRevision: usageManager.getPricingRevision(),
       taskRevision: statusTasks?.revision ?? 0,
-      runningTasks: statusTasks?.list().filter(t => t.state === 'running').length ?? 0,
+      runningTasks: statusTasks?.list().filter((t) => t.state === 'running').length ?? 0,
     };
     const { updatedAt: _updatedAt, rssMB: _rssMB, ...meaningful } = snapshot;
     const key = JSON.stringify(meaningful);
@@ -121,7 +125,10 @@ export async function createControllerAndRemoteRuntime(deps: {
             while (pendingStatus) {
               const current = pendingStatus;
               pendingStatus = undefined;
-              await atomicJson(join(stateDir, 'status.json'), current, undefined, { durability: 'relaxed', compact: true });
+              await atomicJson(join(stateDir, 'status.json'), current, undefined, {
+                durability: 'relaxed',
+                compact: true,
+              });
             }
           } finally {
             writingStatus = false;
@@ -131,7 +138,7 @@ export async function createControllerAndRemoteRuntime(deps: {
     }
   };
 
-  accountsManager.setOnLiveQuotaObserved(event => {
+  accountsManager.setOnLiveQuotaObserved((event) => {
     if (isStopping() || fixture) return;
     const matchedId = event.accountId || (event.accountEmail ? matchCachedAccountId(event.accountEmail) : null);
     void usageManager
@@ -152,6 +159,8 @@ export async function createControllerAndRemoteRuntime(deps: {
     locale: initialLang.resolvedLocale,
     configuredLanguage: initialLang.configuredLanguage,
     hudEnabled,
+    hudLayoutMode,
+    markdownPolishEnabled,
     privacyMaskAccounts: configuredPrivacyMaskAccounts === true,
     appPath,
     profile,
@@ -169,12 +178,14 @@ export async function createControllerAndRemoteRuntime(deps: {
       receipts: (opts?: { scopedByEnvironment?: boolean }) => usageManager.getSyncReceipts(opts),
       save: async (
         events: RemoteGenerationEvent[],
-        options?: { billingPrices?: Record<string, unknown>; receipts?: RemoteUsageSyncReceipt[] }
+        options?: { billingPrices?: Record<string, unknown>; receipts?: RemoteUsageSyncReceipt[] },
       ) => {
         const res = await usageManager.ingestRemoteUsageBatch(
           events as LedgerEvent[],
           (options?.receipts ?? []) as SyncReceipt[],
-          options?.billingPrices ? { billingPrices: options.billingPrices as Record<string, ApiPricingEntry> } : undefined
+          options?.billingPrices
+            ? { billingPrices: options.billingPrices as Record<string, ApiPricingEntry> }
+            : undefined,
         );
         return res;
       },
@@ -186,7 +197,7 @@ export async function createControllerAndRemoteRuntime(deps: {
     // 远端配额刷新统一交由首次探测、按配置周期的 maybeScheduleAutoQuotaRefresh 及手动刷新负责，
     // 避免每 45 秒一次的用量同步身份复核绕过刷新周期或在「仅手动」模式下后台拉取配额。
     includeQuotaInIdentityProbe: false,
-    onIdentityObserved: info => {
+    onIdentityObserved: (info) => {
       if (info.quotaIncluded !== false && info.live.quota?.models?.length) {
         registerObservedModelsFromSource(info.live.quota.models, {
           sourceKind: 'live',
@@ -222,7 +233,7 @@ export async function createControllerAndRemoteRuntime(deps: {
         onStatus(controller.snapshot());
       }
     },
-    onCommitted: info => {
+    onCommitted: (info) => {
       if (info.committedReceipts && info.committedReceipts.length > 0) {
         remoteEnvCoordinator?.recordCommittedReceipts(info.committedReceipts);
       }
@@ -262,13 +273,13 @@ export async function createControllerAndRemoteRuntime(deps: {
       remoteSyncCoordinator.observationStore.load().catch(() => {}),
       usageManager
         .getSyncReceipts()
-        .then(receipts => {
+        .then((receipts) => {
           remoteEnv.recordCommittedReceipts(Object.values(receipts ?? {}));
         })
         .catch(() => {}),
       probeLiveCached()
         .catch(() => null)
-        .then(async startupLive => {
+        .then(async (startupLive) => {
           const listRes = await accountsManager.listAccounts({ liveEmailHint: startupLive?.email ?? null });
           applyAccountSnapshotToUsageManager(startupLive?.email, listRes.accounts);
           for (const acc of listRes.accounts) {

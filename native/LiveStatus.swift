@@ -10,6 +10,8 @@ struct LiveStatus {
     var connectionState = ""
     var hudState = ""
     var hudEnabled: Bool? = nil
+    var hudLayoutMode: String? = nil
+    var markdownPolishEnabled: Bool? = nil
     var appVersion = ""
     var windows = 0
     var message = L10n.t("assistant.starting_service", fallback: "正在连接本机服务…")
@@ -38,6 +40,13 @@ struct LiveStatus {
         connectionState = raw["connectionState"] as? String ?? ""
         hudState = raw["hudState"] as? String ?? ""
         hudEnabled = raw["hudEnabled"] as? Bool
+        if let rawLayout = raw["hudLayoutMode"] as? String {
+            let cleaned = rawLayout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            hudLayoutMode = ["embedded", "docked", "capsule"].contains(cleaned) ? cleaned : nil
+        } else {
+            hudLayoutMode = nil
+        }
+        markdownPolishEnabled = raw["markdownPolishEnabled"] as? Bool
         appVersion = raw["appVersion"] as? String ?? ""
         windows = raw["windows"] as? Int ?? 0
         message = raw["message"] as? String ?? L10n.t("assistant.starting_service", fallback: "正在连接本机服务…")

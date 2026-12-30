@@ -50,6 +50,8 @@ const SYSTEM_WRITE_COMMANDS = new Set<string>([
   'proxy_set',
   'language_set',
   'hud_set',
+  'hud_layout_set',
+  'markdown_polish_set',
   'privacy_mask_set',
   'maintenance_smart_clear',
   'maintenance_clear',

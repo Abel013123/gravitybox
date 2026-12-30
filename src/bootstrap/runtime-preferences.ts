@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Controller } from '../controller.js';
+import type { Controller, HudLayoutMode } from '../controller.js';
 import { atomicJson, readJsonStrictOrMissing, readOptionalJson, sanitizeError } from '../files.js';
 import { resolveInitialRuntimeLanguage, resolveLocale, setActiveLocale } from '../i18n.js';
 import { withProcessLease } from '../process-lock.js';
@@ -13,16 +13,22 @@ export interface RuntimePreferencesInitOptions {
   effectiveInitialSystemLocales: string[] | undefined;
   configuredAppLanguage: unknown;
   configuredHudEnabled: unknown;
+  configuredHudLayoutMode?: unknown;
+  configuredMarkdownPolishEnabled?: unknown;
 }
 
 export interface RuntimePreferencesPatch {
   language?: string;
   hudEnabled?: boolean;
+  hudLayoutMode?: HudLayoutMode;
+  markdownPolishEnabled?: boolean;
 }
 
 export interface RuntimePreferencesHandle {
   initialLang: { configuredLanguage: string; resolvedLocale: ReturnType<typeof resolveLocale> };
   hudEnabled: boolean;
+  hudLayoutMode: HudLayoutMode;
+  markdownPolishEnabled: boolean;
   saveRuntimePreferences: (patch: RuntimePreferencesPatch) => Promise<void>;
   bindController: (deps: { controller: Controller; usageManager: UsageStatsManager }) => {
     applyLocalePreference: (requested: string, resolved: ReturnType<typeof resolveLocale>) => Promise<boolean>;
@@ -39,6 +45,8 @@ export async function createRuntimePreferences(
     effectiveInitialSystemLocales,
     configuredAppLanguage,
     configuredHudEnabled,
+    configuredHudLayoutMode,
+    configuredMarkdownPolishEnabled,
   } = options;
 
   await mkdir(channelStateDir, { recursive: true, mode: 0o700 });
@@ -47,6 +55,8 @@ export async function createRuntimePreferences(
     language?: string;
     translationEnabled?: boolean;
     hudEnabled?: boolean;
+    hudLayoutMode?: string;
+    markdownPolishEnabled?: boolean;
   }>(join(stateDir, 'runtime-preferences.json'), 'runtime-preferences.json');
   const preferredConfiguredLanguage =
     explicitLocaleArg ??
@@ -71,16 +81,31 @@ export async function createRuntimePreferences(
   if (runtimePrefs && typeof configuredHudEnabled !== 'boolean' && typeof runtimePrefs.hudEnabled === 'boolean') {
     hudEnabled = runtimePrefs.hudEnabled;
   }
+  const normalizeLayoutMode = (raw: unknown): HudLayoutMode | null => {
+    const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    return v === 'embedded' || v === 'docked' || v === 'capsule' ? v : null;
+  };
+  const hudLayoutMode: HudLayoutMode =
+    normalizeLayoutMode(configuredHudLayoutMode) ?? normalizeLayoutMode(runtimePrefs?.hudLayoutMode) ?? 'capsule';
+  let markdownPolishEnabled =
+    typeof configuredMarkdownPolishEnabled === 'boolean' ? configuredMarkdownPolishEnabled : false;
+  if (
+    runtimePrefs &&
+    typeof configuredMarkdownPolishEnabled !== 'boolean' &&
+    typeof runtimePrefs.markdownPolishEnabled === 'boolean'
+  ) {
+    markdownPolishEnabled = runtimePrefs.markdownPolishEnabled;
+  }
 
   const saveRuntimePreferences = async (patch: RuntimePreferencesPatch) => {
     const currentPrefs =
-      (await readJsonStrictOrMissing<Record<string, unknown>>(
-        join(stateDir, 'runtime-preferences.json'),
-      )) ?? {};
+      (await readJsonStrictOrMissing<Record<string, unknown>>(join(stateDir, 'runtime-preferences.json'))) ?? {};
     const nextPrefs: Record<string, unknown> = { ...currentPrefs };
     delete nextPrefs.translationEnabled;
     if (patch.language !== undefined) nextPrefs.language = patch.language;
     if (patch.hudEnabled !== undefined) nextPrefs.hudEnabled = patch.hudEnabled;
+    if (patch.hudLayoutMode !== undefined) nextPrefs.hudLayoutMode = patch.hudLayoutMode;
+    if (patch.markdownPolishEnabled !== undefined) nextPrefs.markdownPolishEnabled = patch.markdownPolishEnabled;
     await atomicJson(join(stateDir, 'runtime-preferences.json'), nextPrefs);
 
     const configPath = join(stateDir, 'config.json');
@@ -95,6 +120,9 @@ export async function createRuntimePreferences(
             delete nextConfig.autoDictionarySyncEnabled;
             if (patch.language !== undefined) nextConfig.appLanguage = patch.language;
             if (patch.hudEnabled !== undefined) nextConfig.hudEnabled = patch.hudEnabled;
+            if (patch.hudLayoutMode !== undefined) nextConfig.hudLayoutMode = patch.hudLayoutMode;
+            if (patch.markdownPolishEnabled !== undefined)
+              nextConfig.markdownPolishEnabled = patch.markdownPolishEnabled;
             await atomicJson(configPath, nextConfig);
           }
         },
@@ -130,6 +158,8 @@ export async function createRuntimePreferences(
   return {
     initialLang,
     hudEnabled,
+    hudLayoutMode,
+    markdownPolishEnabled,
     saveRuntimePreferences,
     bindController,
   };

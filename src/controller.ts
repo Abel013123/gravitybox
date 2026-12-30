@@ -1,20 +1,15 @@
-import { isValidExecutionContextId, type CDP } from './cdp.js';
-import { allowedTarget, type Endpoint } from './discovery.js';
-import { normalizeLocale, translate } from './i18n.js';
 import type { LiveLanguageServerStatus, QuotaData } from './accounts.js';
-import {
-  type RemoteQuotaOverview,
-  type RemoteSessionConnectionState,
-  type RemoteSessionState,
-  type ConnectedRemoteRpcTarget,
-  type AssistantStatus,
-  type ConnectionState,
-  type HudState,
-  type PageSession,
-} from './controller/types.js';
-import type { PreflightProbe } from './controller/preflight-probe.js';
-import type { HudCoordinator } from './controller/hud-coordinator.js';
+import { type CDP, isValidExecutionContextId } from './cdp.js';
 import type { CdpSessionManager } from './controller/cdp-session-manager.js';
+import type { HudCoordinator } from './controller/hud-coordinator.js';
+import {
+  type ControllerLifecycleHost,
+  configureHudForHost,
+  configureHudLayoutForHost,
+  configureMarkdownPolishForHost,
+  setLocaleForHost,
+} from './controller/lifecycle-actions.js';
+import type { PreflightProbe } from './controller/preflight-probe.js';
 import type { RemoteBundleVerifier } from './controller/remote-bundle-verify.js';
 import {
   createInitialAssistantStatus,
@@ -22,21 +17,31 @@ import {
   refreshStatusForPublish,
   resolveSyncCompletedDisplay,
 } from './controller/status-state.js';
-import { wireControllerCoordinators, type ControllerOptions } from './controller/wire-deps.js';
 import {
-  configureHudForHost,
-  setLocaleForHost,
-  type ControllerLifecycleHost,
-} from './controller/lifecycle-actions.js';
+  type AssistantStatus,
+  type ConnectedRemoteRpcTarget,
+  type ConnectionState,
+  type HudLayoutMode,
+  type HudState,
+  normalizeHudLayoutModeValue,
+  type PageSession,
+  type RemoteQuotaOverview,
+  type RemoteSessionConnectionState,
+  type RemoteSessionState,
+} from './controller/types.js';
+import { type ControllerOptions, wireControllerCoordinators } from './controller/wire-deps.js';
+import { allowedTarget, type Endpoint } from './discovery.js';
+import { normalizeLocale, translate } from './i18n.js';
 
 export type {
-  RemoteSessionConnectionState,
-  RemoteSessionState,
-  ConnectedRemoteRpcTarget,
   AssistantStatus,
+  ConnectedRemoteRpcTarget,
   ConnectionState,
+  HudLayoutMode,
   HudState,
   PageSession,
+  RemoteSessionConnectionState,
+  RemoteSessionState,
 };
 export { deriveOrthogonalStatusStates };
 
@@ -44,6 +49,8 @@ export class Controller {
   private locale = 'zh-Hans';
   private configuredLanguage = 'zh-Hans';
   private hudEnabled = true;
+  private hudLayoutMode: HudLayoutMode = 'capsule';
+  private markdownPolishEnabled = false;
   private controlChain: Promise<void> = Promise.resolve();
 
   private readonly sessions: CdpSessionManager;
@@ -57,24 +64,52 @@ export class Controller {
     return !this.hudEnabled;
   }
   private get dormant() {
-    return this.observeOnly;
+    return this.observeOnly && !this.markdownPolishEnabled;
   }
 
   /** @internal 兼容测试直接检查/注入内部句柄 */
-  public get pages() { return this.sessions.pages; }
-  public get endpoint() { return this.sessions.endpoint; }
-  public set endpoint(value: Endpoint | undefined) { this.sessions.endpoint = value; }
-  public get browser() { return this.sessions.browser; }
-  public set browser(value: CDP | undefined) { this.sessions.browser = value; }
-  public get remoteSessions() { return this.sessions.remoteRegistry.remoteSessions; }
-  public get hudRuntime() { return this.hud.hudRuntime; }
-  public set hudRuntime(value: string) { this.hud.hudRuntime = value; }
-  public get hudRuntimeId() { return this.hud.hudRuntimeId; }
-  public set hudRuntimeId(value: string) { this.hud.hudRuntimeId = value; }
-  public get reconnectionDelay() { return this.sessions.reconnectionDelay; }
-  public set reconnectionDelay(value: number) { this.sessions.reconnectionDelay = value; }
-  public get unverifiedLocalRetries() { return this.sessions.unverifiedLocalRetries; }
-  public get pendingRemoteTargets() { return this.sessions.pendingRemoteTargets; }
+  public get pages() {
+    return this.sessions.pages;
+  }
+  public get endpoint() {
+    return this.sessions.endpoint;
+  }
+  public set endpoint(value: Endpoint | undefined) {
+    this.sessions.endpoint = value;
+  }
+  public get browser() {
+    return this.sessions.browser;
+  }
+  public set browser(value: CDP | undefined) {
+    this.sessions.browser = value;
+  }
+  public get remoteSessions() {
+    return this.sessions.remoteRegistry.remoteSessions;
+  }
+  public get hudRuntime() {
+    return this.hud.hudRuntime;
+  }
+  public set hudRuntime(value: string) {
+    this.hud.hudRuntime = value;
+  }
+  public get hudRuntimeId() {
+    return this.hud.hudRuntimeId;
+  }
+  public set hudRuntimeId(value: string) {
+    this.hud.hudRuntimeId = value;
+  }
+  public get reconnectionDelay() {
+    return this.sessions.reconnectionDelay;
+  }
+  public set reconnectionDelay(value: number) {
+    this.sessions.reconnectionDelay = value;
+  }
+  public get unverifiedLocalRetries() {
+    return this.sessions.unverifiedLocalRetries;
+  }
+  public get pendingRemoteTargets() {
+    return this.sessions.pendingRemoteTargets;
+  }
 
   private effectiveStatusLocale(): string {
     return this.locale;
@@ -90,7 +125,10 @@ export class Controller {
 
   private enqueueControl<T>(task: () => Promise<T>): Promise<T> {
     const run = this.controlChain.catch(() => {}).then(task);
-    this.controlChain = run.then(() => {}, () => {});
+    this.controlChain = run.then(
+      () => {},
+      () => {},
+    );
     return run;
   }
 
@@ -99,9 +137,13 @@ export class Controller {
     this.locale = initialLocale;
     this.configuredLanguage = options.configuredLanguage ?? initialLocale;
     this.hudEnabled = options.hudEnabled !== false;
+    this.hudLayoutMode = normalizeHudLayoutModeValue(options.hudLayoutMode);
+    this.markdownPolishEnabled = options.markdownPolishEnabled === true;
 
     this.status = createInitialAssistantStatus({
       hudEnabled: this.hudEnabled,
+      hudLayoutMode: this.hudLayoutMode,
+      markdownPolishEnabled: this.markdownPolishEnabled,
       locale: this.effectiveStatusLocale(),
       configuredLanguage: this.configuredLanguage,
       startingMessage: this.t('status.starting'),
@@ -113,6 +155,8 @@ export class Controller {
       getLocale: () => this.locale,
       getEffectiveHudLocale: () => this.effectiveHudLocale(),
       isHudEnabled: () => this.hudEnabled,
+      getHudLayoutMode: () => this.hudLayoutMode,
+      isMarkdownPolishEnabled: () => this.markdownPolishEnabled,
       isObserveOnly: () => this.observeOnly,
       isDormant: () => this.dormant,
       boot: (url) => this.boot(url),
@@ -136,10 +180,24 @@ export class Controller {
       options: this.options,
       status: this.status,
       getLocale: () => this.locale,
-      setLocaleValue: v => { this.locale = v; },
-      setConfiguredLanguage: v => { this.configuredLanguage = v; },
+      setLocaleValue: (v) => {
+        this.locale = v;
+      },
+      setConfiguredLanguage: (v) => {
+        this.configuredLanguage = v;
+      },
       getHudEnabled: () => this.hudEnabled,
-      setHudEnabled: v => { this.hudEnabled = v; },
+      setHudEnabled: (v) => {
+        this.hudEnabled = v;
+      },
+      getHudLayoutMode: () => this.hudLayoutMode,
+      setHudLayoutMode: (v) => {
+        this.hudLayoutMode = v;
+      },
+      getMarkdownPolishEnabled: () => this.markdownPolishEnabled,
+      setMarkdownPolishEnabled: (v) => {
+        this.markdownPolishEnabled = v;
+      },
       effectiveHudLocale: () => this.effectiveHudLocale(),
       clearBootCaches: () => this.clearBootCaches(),
       queueBootstrap: (session, reportUnhandledError) => this.queueBootstrap(session, reportUnhandledError),
@@ -153,7 +211,9 @@ export class Controller {
   }
 
   private boot(url: string): string {
-    return this.hudEnabled ? this.hud.bootHud(url, true) : '';
+    const mdSuffix = this.markdownPolishEnabled ? `\n${this.hud.bootMarkdownPolish(true)}` : '';
+    if (!this.hudEnabled) return this.markdownPolishEnabled ? this.hud.bootMarkdownPolish(true) : '';
+    return `${this.hud.bootHud(url, true)}${mdSuffix}`;
   }
 
   private publish(mode?: string, message?: string): void {
@@ -164,6 +224,8 @@ export class Controller {
       effectiveLocale: this.effectiveStatusLocale(),
       configuredLanguage: this.configuredLanguage,
       hudEnabled: this.hudEnabled,
+      hudLayoutMode: this.hudLayoutMode,
+      markdownPolishEnabled: this.markdownPolishEnabled,
       pages: [...this.sessions.pages.values()],
       sshSummary: this.getActiveSshWindowsSummary(),
       focusedContextKey: this.getFocusedContextKey(),
@@ -217,7 +279,12 @@ export class Controller {
           try {
             liveOrigin = new URL(frame.url).origin;
           } catch {}
-          if (!session.verifiedOrigin || !liveOrigin || liveOrigin === 'null' || liveOrigin !== session.verifiedOrigin) {
+          if (
+            !session.verifiedOrigin ||
+            !liveOrigin ||
+            liveOrigin === 'null' ||
+            liveOrigin !== session.verifiedOrigin
+          ) {
             throw new Error(this.t('controller.err.page_unverified'));
           }
         }
@@ -237,6 +304,11 @@ export class Controller {
             }
           }
           await this.sessions.installObserveFocusListener(session);
+          if (this.markdownPolishEnabled && isValidExecutionContextId(session.contextId)) {
+            await this.hud
+              .syncMarkdownPolishInSession(session, session.contextId, session.navigationGeneration ?? 0, true)
+              .catch(() => {});
+          }
           return;
         }
         await this.hud.bootstrapHudOnlySession(session, frame);
@@ -268,8 +340,14 @@ export class Controller {
     });
   }
 
-  public configureHud(enabled: boolean): Promise<void> {
-    return this.enqueueControl(() => configureHudForHost(this.lifecycleHost(), enabled));
+  public configureHud(enabled: boolean, layoutMode?: HudLayoutMode): Promise<void> {
+    return this.enqueueControl(() => configureHudForHost(this.lifecycleHost(), enabled, layoutMode));
+  }
+  public configureHudLayout(layoutMode: HudLayoutMode): Promise<void> {
+    return this.enqueueControl(() => configureHudLayoutForHost(this.lifecycleHost(), layoutMode));
+  }
+  public configureMarkdownPolish(enabled: boolean): Promise<void> {
+    return this.enqueueControl(() => configureMarkdownPolishForHost(this.lifecycleHost(), enabled));
   }
 
   // --- Remote SSH registry delegations ---
@@ -357,6 +435,9 @@ export class Controller {
     await this.controlChain.catch(() => {});
     await this.sessions.quiescePages();
     this.sessions.closeBrowser();
-    this.publish('stopped', this.status.errors.length ? this.t('status.stopped_with_errors') : this.t('status.stopped'));
+    this.publish(
+      'stopped',
+      this.status.errors.length ? this.t('status.stopped_with_errors') : this.t('status.stopped'),
+    );
   }
 }

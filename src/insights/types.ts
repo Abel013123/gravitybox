@@ -192,6 +192,13 @@ export interface InsightsReportMeta {
 
 export type ReportDataAvailability = 'complete' | 'historical_only' | 'unavailable';
 
+import type {
+  ActivityHeatmapData,
+  ActivityHeatmapDay,
+  ActivityHeatmapPeak,
+} from '../usage-types.js';
+export type { ActivityHeatmapData, ActivityHeatmapDay, ActivityHeatmapPeak };
+
 export interface InsightsReport {
   schema_version: 2;
   snapshot_id?: string;
@@ -203,6 +210,7 @@ export interface InsightsReport {
     has_ssh_data: boolean;
   };
   environment_breakdown?: InsightsEnvironmentBreakdown;
+  activity_heatmap?: ActivityHeatmapData;
   cards: {
     quota_value: InsightCard<QuotaValueCardData>;
     compute_value: InsightCard<ComputeValueCardData>;

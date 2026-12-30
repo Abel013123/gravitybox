@@ -1,11 +1,8 @@
-import { HUD_STYLES_CSS } from './hud-styles.js';
-import {
-  computeContextProgressColor,
-  createBatchedCssVarReader,
-  detectHostDarkTheme,
-} from './hud-color-theme.js';
+import { computeContextProgressColor, createBatchedCssVarReader, detectHostDarkTheme } from './hud-color-theme.js';
 import { ANTIGRAVITY_DOM_SELECTORS } from './hud-dom-selectors.js';
+import { hudLayoutPlaceAndVerify } from './hud-layout-mode.js';
 import { resolveVisibleHorizontalBounds } from './hud-popover.js';
+import { HUD_STYLES_CSS } from './hud-styles.js';
 
 /**
  * HudInstance 宿主挂载、主题/几何布局、事件绑定与 ResizeObserver 模块。
@@ -70,11 +67,17 @@ export function hudInstanceSyncTheme(inst) {
 
 export function hudInstanceSyncHorizontalBounds(inst, targetComposer = inst.targetComposer, precomputedRect = null) {
   if (!targetComposer) return 0;
+  if (inst.effectiveLayoutMode === 'embedded' && inst.host) {
+    // Always report the toolbar's available width budget, never the shrink-wrapped hostRect.width,
+    // otherwise feeding hostRect.width back into handleContainerResize triggers a monotonic collapse spiral.
+    const budget = Number(inst.embeddedMaxWidth) || parseFloat(inst.host.style?.maxWidth || '0') || 0;
+    if (budget > 0) return budget;
+    const hostRect = typeof inst.host.getBoundingClientRect === 'function' ? inst.host.getBoundingClientRect() : null;
+    return hostRect?.width || inst.host.clientWidth || 0;
+  }
   const composerRect =
     precomputedRect ||
-    (typeof targetComposer.getBoundingClientRect === 'function'
-      ? targetComposer.getBoundingClientRect()
-      : null);
+    (typeof targetComposer.getBoundingClientRect === 'function' ? targetComposer.getBoundingClientRect() : null);
   const rawWidth = composerRect?.width ?? targetComposer.clientWidth ?? 0;
   const boundsFn =
     typeof resolveVisibleHorizontalBounds === 'function'
@@ -106,6 +109,18 @@ export function hudInstanceSyncHorizontalBounds(inst, targetComposer = inst.targ
 
 export function hudInstanceSyncVerticalCentering(inst, skipHorizontalBounds = false, precomputedComposerRect = null) {
   if (!inst.host || !inst.targetComposer) return;
+  if (inst.effectiveLayoutMode === 'embedded') {
+    if (!skipHorizontalBounds) inst.syncHorizontalBounds(inst.targetComposer);
+    return;
+  }
+  if (inst.effectiveLayoutMode === 'docked') {
+    if (inst.host.style.marginTop !== '2px') inst.host.style.marginTop = '2px';
+    if (inst.host.style.marginBottom !== '2px') inst.host.style.marginBottom = '2px';
+    inst.host.style.setProperty?.('--hud-offset', '0px');
+    inst.host.style.translate = 'none';
+    if (!skipHorizontalBounds) inst.syncHorizontalBounds(inst.targetComposer);
+    return;
+  }
   // Own only our box. Never rewrite the host application's ancestor padding.
   if (inst.host.style.marginTop !== '4px') inst.host.style.marginTop = '4px';
   if (inst.host.style.marginBottom !== '4px') inst.host.style.marginBottom = '4px';
@@ -150,8 +165,7 @@ export function hudInstanceMount(inst, targetComposer) {
   if (!targetComposer) return;
   const isRemount = Boolean(inst.host || inst.shadow);
   const preservedClocks =
-    inst.hasActiveWork &&
-    (inst.turnClockAnchor || inst.modelClockAnchor || inst.toolClockAnchor)
+    inst.hasActiveWork && (inst.turnClockAnchor || inst.modelClockAnchor || inst.toolClockAnchor)
       ? {
           turnClockAnchor: inst.turnClockAnchor ? { ...inst.turnClockAnchor } : null,
           modelClockAnchor: inst.modelClockAnchor ? { ...inst.modelClockAnchor } : null,
@@ -179,9 +193,7 @@ export function hudInstanceMount(inst, targetComposer) {
   }
 
   inst.host = doc.createElement('div');
-  inst.host.id = inst.isPrimaryPane
-    ? '__gravitybox_hud_host__'
-    : `__gravitybox_hud_host_${inst.cascadeId}__`;
+  inst.host.id = inst.isPrimaryPane ? '__gravitybox_hud_host__' : `__gravitybox_hud_host_${inst.cascadeId}__`;
   inst.host.className = '__gravitybox_hud_host__';
   inst.host.setAttribute('data-gravitybox-protect', 'true');
   inst.host.setAttribute('data-gravitybox-hud', 'v2');
@@ -209,30 +221,21 @@ export function hudInstanceMount(inst, targetComposer) {
   inst.resetDomCache();
   inst.shadow = inst.host.attachShadow({ mode: 'open' });
   const stylesCss =
-    typeof HUD_STYLES_CSS === 'string'
-      ? HUD_STYLES_CSS
-      : globalThis.__GRAVITYBOX_HUD_STYLES_CSS__ || '';
+    typeof HUD_STYLES_CSS === 'string' ? HUD_STYLES_CSS : globalThis.__GRAVITYBOX_HUD_STYLES_CSS__ || '';
   inst.shadow.innerHTML = `<style>${stylesCss}</style>${inst.buildHudHtml()}`;
   inst.domRefsShadow = inst.shadow;
 
-  if (typeof targetComposer.insertAdjacentElement === 'function') {
-    targetComposer.insertAdjacentElement('afterend', inst.host);
-  } else if (targetComposer.parentNode) {
-    targetComposer.parentNode.appendChild(inst.host);
-  }
+  hudLayoutPlaceAndVerify(inst, targetComposer);
   inst.hostMountedInDom = Boolean(inst.host.isConnected);
   inst.syncTheme();
   inst.lastThemeSig = inst.computeThemeSignature();
   inst.themeCheckDirty = false;
 
   const initialRect =
-    typeof targetComposer.getBoundingClientRect === 'function'
-      ? targetComposer.getBoundingClientRect()
-      : null;
+    typeof targetComposer.getBoundingClientRect === 'function' ? targetComposer.getBoundingClientRect() : null;
   const initialWidth = inst.syncHorizontalBounds(targetComposer, initialRect);
   inst.syncVerticalCentering(true, initialRect);
-  const vh =
-    Number((typeof window !== 'undefined' ? window : globalThis.window)?.innerHeight) || 0;
+  const vh = Number((typeof window !== 'undefined' ? window : globalThis.window)?.innerHeight) || 0;
   inst.lastCenteringSig = `${Math.round(initialWidth)}:${Math.round(initialRect?.top ?? 0)}:${Math.round(initialRect?.bottom ?? 0)}:${vh}`;
   if (initialWidth > 0) {
     inst.handleContainerResize(initialWidth);
@@ -254,31 +257,25 @@ export function hudInstanceReconcile(inst, targetComposer, options = undefined) 
     return;
   }
   const composerChanged = inst.targetComposer !== targetComposer;
-  let moved = composerChanged;
+  const prevToolbar = inst.embeddedToolbar;
+  const prevEffective = inst.effectiveLayoutMode;
   inst.targetComposer = targetComposer;
-  if (inst.host.previousElementSibling !== targetComposer) {
-    if (typeof targetComposer.insertAdjacentElement === 'function') {
-      targetComposer.insertAdjacentElement('afterend', inst.host);
-      moved = true;
-    }
-  }
-  if (composerChanged) {
+  const placement = hudLayoutPlaceAndVerify(inst, targetComposer);
+  const modeChanged = prevEffective !== inst.effectiveLayoutMode;
+  const moved = composerChanged || placement.moved || modeChanged;
+  if (composerChanged || prevToolbar !== placement.toolbar) {
     inst.rebindResizeObserver(targetComposer);
   }
   if (moved) {
     inst.geometryDirty = true;
   }
   inst.hostMountedInDom = Boolean(inst.host.isConnected);
-  const skipGeometryCheck =
-    Boolean(options?.skipGeometryCheck) && !moved && !inst.geometryDirty;
+  const skipGeometryCheck = Boolean(options?.skipGeometryCheck) && !moved && !inst.geometryDirty;
   if (!skipGeometryCheck) {
     const rect =
-      typeof targetComposer.getBoundingClientRect === 'function'
-        ? targetComposer.getBoundingClientRect()
-        : null;
+      typeof targetComposer.getBoundingClientRect === 'function' ? targetComposer.getBoundingClientRect() : null;
     const width = inst.syncHorizontalBounds(targetComposer, rect);
-    const vh =
-      Number((typeof window !== 'undefined' ? window : globalThis.window)?.innerHeight) || 0;
+    const vh = Number((typeof window !== 'undefined' ? window : globalThis.window)?.innerHeight) || 0;
     const centerSig = `${Math.round(width)}:${Math.round(rect?.top ?? 0)}:${Math.round(rect?.bottom ?? 0)}:${vh}`;
     const widthChanged = width > 0 && Math.abs(width - inst.lastReconcileWidth) >= 1;
     if (moved || widthChanged || inst.lastCenteringSig !== centerSig) {
@@ -298,6 +295,9 @@ export function hudInstanceReconcile(inst, targetComposer, options = undefined) 
       inst.lastThemeSig = themeSig;
       inst.syncTheme();
     }
+  }
+  if (modeChanged && inst.activePopoverId) {
+    inst.repositionActivePopover(true);
   }
 }
 
@@ -324,7 +324,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
           inst.repositionActivePopover(false);
         }
       },
-      { signal, passive: true, capture: true }
+      { signal, passive: true, capture: true },
     );
     win.addEventListener('pointerdown', (e) => inst.handleGlobalPointerDown(e), {
       signal,
@@ -339,7 +339,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
           inst.hideAllPopovers();
         }
       },
-      { signal }
+      { signal },
     );
     const mql = win.matchMedia?.('(prefers-color-scheme: dark)');
     mql?.addEventListener?.('change', () => inst.syncTheme(), { signal });
@@ -358,7 +358,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
         }
       }
     },
-    { signal }
+    { signal },
   );
 
   if (inst.shadow && typeof inst.shadow.querySelectorAll === 'function') {
@@ -370,7 +370,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
         (e) => {
           e.preventDefault();
         },
-        { signal }
+        { signal },
       );
       capsule.addEventListener('mouseenter', () => inst.handleCapsuleHover(capsule), { signal });
       capsule.addEventListener('mouseleave', () => inst.handleCapsuleLeave(), { signal });
@@ -391,7 +391,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
             inst.hoverLeaveTimer = null;
           }
         },
-        { signal }
+        { signal },
       );
       popover.addEventListener(
         'mouseleave',
@@ -400,7 +400,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
             inst.handleCapsuleLeave();
           }
         },
-        { signal }
+        { signal },
       );
       const inner = popover.querySelector?.('.hud-popover-inner');
       inner?.addEventListener?.(
@@ -408,7 +408,7 @@ export function hudInstanceBindEvents(inst, targetComposer) {
         () => {
           inst.syncPopoverScrollCue(popover, inner);
         },
-        { signal, passive: true }
+        { signal, passive: true },
       );
     });
   }
@@ -423,10 +423,40 @@ export function hudInstanceRebindResizeObserver(inst, targetComposer) {
     } catch {}
     inst.resizeObserver = null;
   }
+  const initComposerW = Math.round(
+    targetComposer?.getBoundingClientRect?.()?.width ?? targetComposer?.clientWidth ?? 0,
+  );
+  const initToolbarW = Math.round(
+    inst.embeddedToolbar?.getBoundingClientRect?.()?.width ?? inst.embeddedToolbar?.clientWidth ?? 0,
+  );
+  inst.lastObservedComposerWidth = initComposerW;
+  inst.lastObservedToolbarWidth = initToolbarW;
+
   if (typeof ResizeObserver === 'function' && targetComposer) {
     inst.resizeObserver = new ResizeObserver((entries) => {
       inst.geometryDirty = true;
       const activeComposer = inst.targetComposer || targetComposer;
+      if (inst.requestedLayoutMode && inst.requestedLayoutMode !== 'capsule' && activeComposer) {
+        const curComposerW = Math.round(
+          activeComposer.getBoundingClientRect?.()?.width ?? activeComposer.clientWidth ?? 0,
+        );
+        const curToolbarW = Math.round(
+          inst.embeddedToolbar?.getBoundingClientRect?.()?.width ?? inst.embeddedToolbar?.clientWidth ?? 0,
+        );
+        const horizontalChanged =
+          Math.abs(curComposerW - (inst.lastObservedComposerWidth ?? -1)) >= 2 ||
+          Math.abs(curToolbarW - (inst.lastObservedToolbarWidth ?? -1)) >= 2 ||
+          !inst.host?.isConnected;
+        if (horizontalChanged) {
+          inst.lastObservedComposerWidth = curComposerW;
+          inst.lastObservedToolbarWidth = curToolbarW;
+          const prevToolbar = inst.embeddedToolbar;
+          const placement = hudLayoutPlaceAndVerify(inst, activeComposer);
+          if (placement.toolbar !== prevToolbar) {
+            inst.rebindResizeObserver(activeComposer);
+          }
+        }
+      }
       const boundedWidth = inst.syncHorizontalBounds(activeComposer);
       if (boundedWidth > 0) {
         inst.handleContainerResize(boundedWidth);
@@ -441,6 +471,9 @@ export function hudInstanceRebindResizeObserver(inst, targetComposer) {
     });
     try {
       inst.resizeObserver.observe(targetComposer);
+      if (inst.embeddedToolbar && inst.embeddedToolbar !== targetComposer) {
+        inst.resizeObserver.observe(inst.embeddedToolbar);
+      }
       const convPane = targetComposer.closest?.(ANTIGRAVITY_DOM_SELECTORS.layout.paneResizeBoundary);
       if (convPane && convPane !== targetComposer) {
         inst.resizeObserver.observe(convPane);
@@ -490,6 +523,9 @@ export function hudInstanceHandleContainerResize(inst, width) {
 export function hudInstanceHandleWindowResize(inst) {
   inst.geometryDirty = true;
   if (inst.targetComposer) {
+    if (inst.requestedLayoutMode && inst.requestedLayoutMode !== 'capsule') {
+      hudLayoutPlaceAndVerify(inst, inst.targetComposer);
+    }
     const width = inst.syncHorizontalBounds(inst.targetComposer);
     inst.syncVerticalCentering(true);
     if (width > 0) {
