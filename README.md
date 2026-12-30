@@ -1,13 +1,13 @@
 <div align="center">
-  <a href="https://github.com/Enzoo404/gravitybox">
+  <a href="https://github.com/Abel013123/gravitybox">
     <img src="assets/master-1024.png" alt="GravityBox Logo" width="64" height="64" />
   </a>
 
-  <h1>GravityBox — Google Antigravity 2.0 Companion</h1>
+  <h1>GravityBox (Custom Fork) — Google Antigravity 2.0 Companion</h1>
 
   <p>
-    <strong>In-IDE Telemetry HUD, Quotas, Cost Analytics &amp; Multi-Account Companion for Google Antigravity</strong><br />
-    100% Local · Zero Binary Patches · No-TUN Proxy · Safe Account Switching
+    <strong>Enhanced macOS Fork of <a href="https://github.com/Enzoo404/gravitybox">Enzoo404/gravitybox</a> for Google Antigravity (Synced to v1.4.5+ · Antigravity 2.43.1)</strong><br />
+    Adds <b>Activity Heatmap</b> · <b>Embedded / Docked / Capsule HUD Layouts</b> · <b>In-IDE Editorial Markdown Polish</b>
   </p>
 
   <p>
@@ -15,13 +15,14 @@
   </p>
 
   <p>
-    <a href="https://github.com/Enzoo404/gravitybox/releases/latest"><img src="https://img.shields.io/github/v/release/Enzoo404/gravitybox?style=flat-square&color=2563EB" alt="Latest Release"></a>
-    <a href="https://github.com/Enzoo404/gravitybox/releases"><img src="https://img.shields.io/github/downloads/Enzoo404/gravitybox/total?style=flat-square&color=0EA5E9&label=Downloads" alt="Total Downloads"></a>
-    <a href="#install--platforms"><img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows-111827?style=flat-square" alt="macOS and Windows"></a>
+    <a href="https://github.com/Enzoo404/gravitybox"><img src="https://img.shields.io/badge/upstream-Enzoo404%2Fgravitybox%20v1.4.5%2B-2563EB?style=flat-square" alt="Upstream Base"></a>
+    <a href="#whats-new-in-this-fork"><img src="https://img.shields.io/badge/edition-Custom%20Fork-7C3AED?style=flat-square" alt="Custom Fork"></a>
+    <a href="#install--platforms"><img src="https://img.shields.io/badge/platform-macOS%20(Fork)%20%C2%B7%20Windows%20(Upstream)-111827?style=flat-square" alt="macOS and Windows"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="MIT License"></a>
   </p>
 
   <p>
+    <a href="#whats-new-in-this-fork">Fork Changes</a> ·
     <a href="#features">Features</a> ·
     <a href="#in-ide-telemetry-hud">Telemetry HUD</a> ·
     <a href="#console-previews">Console</a> ·
@@ -30,6 +31,45 @@
     <a href="#architecture--build">Build</a>
   </p>
 </div>
+
+> [!NOTE]
+> **Unofficial Enhanced Fork**: This repository (`Abel013123/gravitybox`) is a personal enhanced fork built on top of the official [`Enzoo404/gravitybox`](https://github.com/Enzoo404/gravitybox) (`v1.4.5+`, Antigravity `2.43.1` native support). All credit for the core companion architecture goes to `@Enzoo404` and upstream contributors.
+>
+> - **Fork enhancements target macOS** (Swift 6 / AppKit + SwiftUI + shared Node/CDP runtime); the Windows client remains aligned with upstream `v1.4.5+`.
+> - **Official Homebrew / Scoop / upstream Releases install the official build** (without the custom additions below). To use this fork's features, build locally from this repository.
+
+---
+
+## What's New in This Fork
+
+| Area | Official `Enzoo404/gravitybox` (`v1.4.5+`) | This Fork (`Abel013123/gravitybox`) |
+| :--- | :--- | :--- |
+| **Activity Heatmap** | Not included | **53-week native SwiftUI heatmap** in Usage + **32-week compact heatmap** in Menu Bar Quick-View |
+| **In-IDE HUD Layout** | Floating 3-capsule bar below composer (`Capsule`) | **3 switchable modes**: **`Embedded`** (inside composer footer), **`Docked`** (borderless flush bar), and **`Capsule`** — with automatic safety fallback |
+| **In-IDE Markdown Styling** | Native Antigravity chat/artifact styling only | **Optional pure-CSS Editorial Markdown Polish** (`#gb-md-polish`, isolated world, zero binary patches, 0-residue toggle) |
+| **Upstream Base** | `v1.4.5+` (Antigravity `2.43.1` native support) | **Fully synced** to upstream `main` (`v1.4.5+`, SQL pushdown, retired legacy overlays, all upstream fixes preserved) |
+
+### 1. Native Activity Heatmap (Usage Page &amp; Menu Bar Quick-View)
+- **Dual surfaces**: Full **53-week** GitHub-style calendar heatmap inside **Usage** (`native/Pages/InsightsActivityHeatmapView.swift`, `native/Usage/ActivityHeatmapModel.swift`) plus a compact **32-week** heatmap directly inside the **Menu Bar Quick-View** (`native/MenuPanelUsageTab.swift`).
+- **Smooth metric switching &amp; zero-jitter hover**: Switch between **Tokens**, **Requests**, and **Active Duration** via the unified sliding-capsule `DesignSegmentedControl`, with premultiplied-alpha cell morphing, `.numericText()` transitions, outlier-resistant P95 intensity bucketing, current/longest streak tracking, and fixed-height hover details that never shift layout.
+- **Worker-backed SQLite aggregation**: Dedicated SQLite worker query (`src/usage/worker-heatmap-query.ts`) compatible with upstream `v1.4.5` SQL pushdown and UI bootstrap cache (`activityHeatmap`).
+
+### 2. In-IDE Telemetry HUD — Three Layout Modes (`Embedded` / `Docked` / `Capsule`)
+- **Embedded mode**: Mounts the telemetry strip cleanly inside the Antigravity composer footer toolbar whitespace (left of the send button), keeping the chat area uncluttered.
+- **Docked mode**: Keeps an external isolated shadow host flush under the composer edge without pill chrome.
+- **Capsule mode**: Preserves the original upstream 3-capsule bar below the composer.
+- **Safety guards &amp; live switching** (`runtime/hud-layout-mode.js`, `runtime/hud-styles-layout.js`): Automatically falls back `embedded → docked → capsule` whenever the toolbar anchor is missing, width is too narrow, the send button would be squeezed, or upward popovers would clip; includes collapse-spiral prevention, a width-based failure latch to prevent DOM thrashing, horizontal-only `ResizeObserver`, and live mode switching in **Settings → In-IDE Telemetry HUD**.
+
+### 3. In-IDE Editorial Markdown Typography Polish (Pure CSS, Zero-Patch)
+- **100% pure CSS in CDP isolated world** (`src/md-polish.ts`): Toggleable live in **Settings** (`markdownPolishEnabled`, default off). Injects a single `<style id="gb-md-polish">` via `createElement` + `textContent` (zero `innerHTML`/`eval`, FNV-1a version-hash hot-upgrade on reconnect, zero residue on disable).
+- **Editorial reading rhythm**: Tuned CJK + Latin line height (`1.72`) and letter spacing (`0.008em`), anchored `H1–H4` headings, non-italic CJK blockquotes with gradient wash, and fading hairline `<hr>` dividers.
+- **Tables**: Single outermost rounded frame across all Antigravity wrapper topologies (eliminating nested double borders), clean transparent body surface, whisper-tinted headers, `tabular-nums`, and gentle row hover.
+- **Code blocks &amp; inline code**: Calm porcelain surface in Light Mode and deep low-glare obsidian surface in Dark Mode with a refined sticky language header bar, plus lightweight inline code pills.
+- **5-color semantic alerts**: Explicit Light &amp; Dark palettes for GitHub-style `NOTE`, `TIP`, `IMPORTANT`, `WARNING`, and `CAUTION` callouts.
+- **High-clarity task checklists**: Distinct solid emerald checkmarks with softened strikethrough for completed steps vs. hollow rings for pending steps (supporting `<input type="checkbox">`, Antigravity native circular badges, and inline SVGs).
+- **Strict host-UI isolation**: Scoped exclusively to chat and artifact Markdown roots while explicitly excluding `[data-testid="sidebar-split"] > div:first-child`, settings/conversation sidebars, composer input boxes, HUD shadow host, terminals, Monaco editors, and artifact toolbars.
+
+---
 
 <div align="center">
   <picture>
@@ -230,7 +270,10 @@ Hover or click any capsule for its upward popover (`Esc` or click outside to clo
 
 Requires official stable **Antigravity** (verified `2.23.0`–`2.43.1`; newer builds may work via adaptive fallback but are not yet verified; see [`CHANGELOG.md`](./CHANGELOG.md) for Windows status).
 
-**macOS 14+ (Apple Silicon)** — Homebrew (or `arm64.dmg` from [Releases](https://github.com/Enzoo404/gravitybox/releases/latest); clear Gatekeeper once):
+> [!IMPORTANT]
+> **Using This Custom Fork (macOS)**: Build from this fork's source below (`git clone https://github.com/Abel013123/gravitybox.git && cd gravitybox && npm ci && npm run dev:mac` or `npm run package:mac`). The Homebrew, Scoop, and Releases links below install the **official upstream** `Enzoo404/gravitybox` build (without this fork's extra features).
+
+**Official Upstream — macOS 14+ (Apple Silicon)** — Homebrew (or `arm64.dmg` from [Upstream Releases](https://github.com/Enzoo404/gravitybox/releases/latest); clear Gatekeeper once):
 ```bash
 brew install --cask enzoo404/tap/gravitybox
 xattr -cr /Applications/GravityBox.app
@@ -296,7 +339,7 @@ flowchart LR
 Requires **Node.js `>=22.15.0 <23`**, **Xcode CLT** on macOS (+ Chrome or `node tools/setup-test-browser.mjs` for `gate`/`package:mac`), or **Rust + MSVC + WebView2** (+ NSIS for `.exe`) on Windows. See [`CONTRIBUTING.md`](./CONTRIBUTING.md) &amp; [`PROJECT.md`](./PROJECT.md).
 
 ```bash
-git clone https://github.com/Enzoo404/gravitybox.git && cd gravitybox && npm ci # Installs dependencies and configures .githooks automatically
+git clone https://github.com/Abel013123/gravitybox.git && cd gravitybox && npm ci # Installs dependencies and configures .githooks automatically
 npm run setup:dev       # Verify toolchain and re-enable Git hooks manually if needed
 npm run dev:mac         # Incremental sandboxed macOS dev app (-- --watch / -- --live)
 npm run lint            # Fast Biome static lint
@@ -311,10 +354,10 @@ npm run package:win     # Self-contained Windows .zip (--installer for NSIS .exe
 
 ```text
 gravitybox/
-├── native/       # Swift 6 / AppKit 6-page console, MenuFloatingPanel, Annual Replay & updater (macOS)
-├── src/          # Node 22 / TS core (accounts/, controller/, hud/, insights/, ipc/, poster/, usage/, platform/, upstream/)
-├── windows/      # Co-located Windows x64 client (win-helper Rust Win32 + Tauri 2 / React)
-├── runtime/      # CDP isolated-world Telemetry HUD & theme sync (checkJs verified)
+├── native/       # Swift 6 / AppKit + SwiftUI console, Activity Heatmap, MenuFloatingPanel, Annual Replay & updater (macOS)
+├── src/          # Node 22 / TS core (accounts/, controller/, hud/, insights/, ipc/, md-polish.ts, poster/, usage/, platform/, upstream/)
+├── windows/      # Co-located Windows x64 client (win-helper Rust Win32 + Tauri 2 / React, aligned with upstream)
+├── runtime/      # CDP isolated-world Telemetry HUD, layout modes (hud-layout-mode.js) & theme sync (checkJs verified)
 ├── assets/       # Icons, model catalog, pricing feed, Retina screenshots
 ├── test/         # Domain unit/integration, parallel Chromium E2E (browser/), parallel Swift UI (native-ui/)
 └── tools/        # Incremental Swift/dev, change-scope routing, gates, packaging & release automation

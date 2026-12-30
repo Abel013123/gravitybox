@@ -1,13 +1,13 @@
 <div align="center">
-  <a href="https://github.com/Enzoo404/gravitybox">
+  <a href="https://github.com/Abel013123/gravitybox">
     <img src="assets/master-1024.png" alt="GravityBox Logo" width="64" height="64" />
   </a>
 
-  <h1>GravityBox — Google Antigravity 2.0 伴侣工具箱</h1>
+  <h1>GravityBox（Custom Fork 增强版）— Google Antigravity 2.0 伴侣工具箱</h1>
 
   <p>
-    <strong>面向 Google Antigravity 的零侵入伴侣工具箱（macOS 原生主线 · Windows x64 Preview）</strong><br />
-    对话框 HUD · 双周期配额与成本分析 · 多账号安全切换 · 洞察与年度回顾 · 免 TUN 代理转发
+    <strong>基于官方 <a href="https://github.com/Enzoo404/gravitybox">Enzoo404/gravitybox</a>（同步至 v1.4.5+ · 适配 Antigravity 2.43.1）的 macOS 增强分支</strong><br />
+    新增 <b>活跃热力图</b> · <b>HUD 内嵌 / 贴合 / 胶囊三种布局</b> · <b>对话区 Markdown 纯 CSS 排版优化</b>
   </p>
 
   <p>
@@ -15,13 +15,14 @@
   </p>
 
   <p>
-    <a href="https://github.com/Enzoo404/gravitybox/releases/latest"><img src="https://img.shields.io/github/v/release/Enzoo404/gravitybox?style=flat-square&color=2563EB" alt="Latest Release"></a>
-    <a href="https://github.com/Enzoo404/gravitybox/releases"><img src="https://img.shields.io/github/downloads/Enzoo404/gravitybox/total?style=flat-square&color=0EA5E9&label=Downloads" alt="Total Downloads"></a>
-    <a href="#安装与平台"><img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows-111827?style=flat-square" alt="macOS and Windows"></a>
+    <a href="https://github.com/Enzoo404/gravitybox"><img src="https://img.shields.io/badge/上游基准-Enzoo404%2Fgravitybox%20v1.4.5%2B-2563EB?style=flat-square" alt="Upstream Base"></a>
+    <a href="#本版新增与改动说明与官方版差异"><img src="https://img.shields.io/badge/版本标识-Custom%20Fork%20增强版-7C3AED?style=flat-square" alt="Custom Fork"></a>
+    <a href="#安装与平台"><img src="https://img.shields.io/badge/platform-macOS%20(增强版)%20%C2%B7%20Windows%20(同步上游)-111827?style=flat-square" alt="macOS and Windows"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" alt="MIT License"></a>
   </p>
 
   <p>
+    <a href="#本版新增与改动说明与官方版差异">本版改动</a> ·
     <a href="#核心功能">核心功能</a> ·
     <a href="#对话状态栏-hud">对话状态栏 HUD</a> ·
     <a href="#界面预览">界面预览</a> ·
@@ -30,6 +31,70 @@
     <a href="#架构与源码构建">源码构建</a>
   </p>
 </div>
+
+> [!NOTE]
+> **非官方增强分支说明**：本仓库（`Abel013123/gravitybox`）是基于官方仓库 [`Enzoo404/gravitybox`](https://github.com/Enzoo404/gravitybox) 维护的增强版 Fork，已完整同步至上游 `v1.4.5+` 主线（全面适配 Antigravity `2.43.1` 原生中文与新架构）。核心架构与主体功能版权归属 `@Enzoo404` 及上游贡献者。
+>
+> - **本版新增功能主要面向 macOS 原生端**（Swift 6 / AppKit + SwiftUI + 共享 Node/CDP 运行时）；Windows 客户端保持与上游 `v1.4.5+` 一致。
+> - **下方官方 Homebrew / Scoop / Releases 安装的是官方原版**（不含本版扩展功能）；如需使用本版新增能力，请从本仓库源码构建运行。
+
+---
+
+## 本版新增与改动说明（与官方版差异）
+
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="18%">维度</th>
+      <th align="left" width="38%">官方原版（<code>Enzoo404/gravitybox</code>）</th>
+      <th align="left" width="44%">本增强版（<code>Abel013123/gravitybox</code>）</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>活跃热力图</b></td>
+      <td>无</td>
+      <td><b>用量页 53 周原生 SwiftUI 热力图</b> + <b>菜单栏快速查看 32 周紧凑热力图</b></td>
+    </tr>
+    <tr>
+      <td><b>HUD 布局模式</b></td>
+      <td>输入框下方独立三胶囊（<code>胶囊</code>）</td>
+      <td>新增 <b><code>内嵌</code>（输入框底栏留白）</b>、<b><code>贴合</code>（无胶囊紧贴底部）</b>、<b><code>胶囊</code></b> 三档热切换与自动安全回退</td>
+    </tr>
+    <tr>
+      <td><b>Markdown 排版优化</b></td>
+      <td>仅保留宿主默认对话排版</td>
+      <td>新增 <b>对话区 Markdown 纯 CSS 排版优化</b>（隔离世界注入、零改包、关闭 0 残留）</td>
+    </tr>
+    <tr>
+      <td><b>上游基线同步</b></td>
+      <td><code>v1.4.5+</code>（适配 Antigravity <code>2.43.1</code>）</td>
+      <td><b>完整对齐上游主线</b>（保留全部 SQL 下推、安全加固、原生中文 HUD 与 <code>2.43.1</code> 适配）</td>
+    </tr>
+  </tbody>
+</table>
+
+### 1. 原生活跃热力图（用量页 + 菜单栏快速查看）
+- **双入口展示**：在主控制台 **用量** 页新增完整 **53 周** GitHub 风格日历热力图（`native/Pages/InsightsActivityHeatmapView.swift`、`native/Usage/ActivityHeatmapModel.swift`），并在 **菜单栏快速查看** 浮窗同步内置 **32 周**紧凑版热力图（`native/MenuPanelUsageTab.swift`）。
+- **丝滑切换与零抖动悬停**：支持 **Tokens / 请求数 / 活跃时长** 三指标切换，统一采用与算力账单一致的 `DesignSegmentedControl` 滑动胶囊动效、预乘 Alpha 色块渐变与 `.numericText()` 数字过渡；内置抗极值 P95 强度分档、当前/最长连续活跃天数统计，悬停单格查看日期与记录时整体布局零跳动。
+- **Worker 侧 SQLite 聚合**：新增独立查询模块 `src/usage/worker-heatmap-query.ts`，无缝兼容上游 `v1.4.5` 标准周期 SQL 下推路径与启动缓存（`activityHeatmap`）。
+
+### 2. 对话状态栏 HUD 三种布局模式（内嵌 / 贴合 / 胶囊）
+- **内嵌模式（`embedded`）**：直接嵌入 Antigravity 输入框底部工具栏留白区域（发送按钮左侧），减少对话区纵向占用。
+- **贴合模式（`docked`）**：保留独立外置隔离节点，去除胶囊边框视觉紧贴输入框底部边缘。
+- **胶囊模式（`capsule`）**：完整保留官方原版输入框下方独立三联胶囊样式。
+- **防抖与自动回退守卫**（`runtime/hud-layout-mode.js`、`runtime/hud-styles-layout.js`）：当找不到底栏锚点、分栏过窄、会挤压发送按钮或向上 Popover 被裁切时，自动按 `内嵌 → 贴合 → 胶囊` 优雅回退；内置宽度折叠防死循环、失败锁存防 DOM 抖动、纯横向 `ResizeObserver`，并支持在 **设置 → 对话状态栏 HUD** 实时切换。
+
+### 3. 对话区 Markdown 纯 CSS 排版优化（零改包）
+- **纯 CSS 隔离世界注入**（`src/md-polish.ts`）：在 **设置** 中提供独立开关（`markdownPolishEnabled`，默认关闭）。全程仅通过 `createElement` + `textContent` 写入单个 `<style id="gb-md-polish">`（零 `innerHTML` / `eval`，支持版本号哈希热更新，关闭后 0 残留清理）。
+- **中英文社论阅读节奏**：优化行高（`1.72`）与字距（`0.008em`）、`H1–H4` 标题层级锚线、中文不斜体的渐变引用块与淡出细分割线 `<hr>`。
+- **单外框清爽表格**：兼容 Antigravity 各类表格包裹层级，强制仅最外层保留单层细边框（彻底消除双层嵌套框），正文单元格纯透明无灰斑，搭配轻表头底色、等宽数字（`tabular-nums`）与柔和行悬停高亮。
+- **代码块与行内代码优化**：浅色模式采用清爽冷瓷白底 + 柔和粘性语言顶栏，深色模式采用低眩光黑曜石底；行内代码改用轻量化半透明细边胶囊。
+- **5 色语义 Alert 提示框**：针对 GitHub 风格 `NOTE`、`TIP`、`IMPORTANT`、`WARNING`、`CAUTION` 提供独立的浅色/深色五色调色板。
+- **高辨识度任务复选清单**：已完成项展示实心翠绿对勾 + 柔化删除线，待完成项保持空心圆/方框与完整对比度，同时兼容标准 `<input type="checkbox">` 与 Antigravity 原生圆形徽标 / SVG 复选清单。
+- **严格宿主 UI 隔离**：仅作用于对话消息与文档（Artifact）Markdown 根节点，显式排除左侧分栏侧边栏（`[data-testid="sidebar-split"] > div:first-child`）、输入框、HUD 自身、终端、Monaco 编辑器与文档顶栏，绝不误伤宿主界面。
+
+---
 
 <div align="center">
   <picture>
@@ -280,7 +345,10 @@
 
 需官方正式版 **Antigravity**（已验证 `2.23.0`–`2.43.1`，更新的版本会尝试自适应回退，但不代表已验证；Windows 状态见 [`CHANGELOG.md`](./CHANGELOG.md)）。
 
-**macOS 14+ (Apple Silicon)** — Homebrew（或 [Releases](https://github.com/Enzoo404/gravitybox/releases/latest) `arm64.dmg`；首次运行前放行 Gatekeeper）：
+> [!IMPORTANT]
+> **安装本增强版（macOS）**：请克隆本仓库从源码运行或打包（`git clone https://github.com/Abel013123/gravitybox.git && cd gravitybox && npm ci && npm run dev:mac` 或 `npm run package:mac`）。下方 Homebrew、Scoop 与 Releases 链接对应的是 **官方上游原版** `Enzoo404/gravitybox`（不含本版扩展功能）。
+
+**官方上游版 — macOS 14+ (Apple Silicon)** — Homebrew（或 [上游 Releases](https://github.com/Enzoo404/gravitybox/releases/latest) `arm64.dmg`；首次运行前放行 Gatekeeper）：
 ```bash
 brew install --cask enzoo404/tap/gravitybox
 xattr -cr /Applications/GravityBox.app
@@ -366,7 +434,7 @@ flowchart LR
 需 **Node.js `>=22.15.0 <23`**，macOS 需 **Xcode CLT**（`gate`/`package:mac` 另需 Chrome 或 `node tools/setup-test-browser.mjs`），Windows 需 **Rust + MSVC + WebView2**（`.exe` 另需 NSIS）。详见 [`CONTRIBUTING.md`](./CONTRIBUTING.md) 与 [`PROJECT.md`](./PROJECT.md)。
 
 ```bash
-git clone https://github.com/Enzoo404/gravitybox.git && cd gravitybox && npm ci
+git clone https://github.com/Abel013123/gravitybox.git && cd gravitybox && npm ci
 npm run dev:mac         # macOS 沙盒增量编译启动（-- --watch / -- --live）
 npm run lint            # Biome 全仓静态 Lint
 npm run gate -- push    # 变更精准并行门禁（AST 影响图 + 增量 Swift）
@@ -380,10 +448,10 @@ npm run package:win     # Windows 自包含 .zip（--installer 生成 NSIS .exe�
 
 ```text
 gravitybox/
-├── native/       # Swift 6 / AppKit 六页主控制台、MenuFloatingPanel、年度回顾与更新器（macOS）
-├── src/          # Node 22 / TS 核心（accounts/、controller/、hud/、insights/、ipc/、poster/、usage/、platform/、upstream/）
-├── windows/      # 同仓隔离 Windows x64 客户端（win-helper Rust Win32 + Tauri 2 / React）
-├── runtime/      # CDP 隔离世界双语 HUD 注入脚本（checkJs 校验）
+├── native/       # Swift 6 / AppKit + SwiftUI 主控制台、活跃热力图、MenuFloatingPanel、年度回顾与更新器（macOS）
+├── src/          # Node 22 / TS 核心（accounts/、controller/、hud/、insights/、ipc/、md-polish.ts、poster/、usage/、platform/、upstream/）
+├── windows/      # 同仓隔离 Windows x64 客户端（win-helper Rust Win32 + Tauri 2 / React，同步上游）
+├── runtime/      # CDP 隔离世界双语 HUD、布局模式（hud-layout-mode.js）注入脚本（checkJs 校验）
 ├── assets/       # 图标、应用与 HUD 双语 i18n、模型/定价目录与 Retina 截图
 ├── test/         # 领域单测、3 路并行 Chromium E2E（browser/）、跨平台与 6 路并行 Swift UI（native-ui/）
 └── tools/        # Swift 增量/开发、变更路由、门禁与打包发版工具
